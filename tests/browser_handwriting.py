@@ -82,14 +82,14 @@ def main():
             path = tmp / f'render-{render_number}.html'
             path.write_text(handwrite.build_html(clean.parse_blocks(text, grouped=True),
                 'kalam', seed, True, hand_math=True, font_size=30, line_height=44,
-                **paths, **options))
+                **paths, **options), encoding='utf-8')
             page.goto(path.as_uri())
             page.wait_for_function('window.__renderDone === true')
             assert not errors, errors
             assert page.locator('.katex-error').count() == 0
             report = page.evaluate('window.__layoutReport')
             assert not report['warnings'], report['warnings']
-            assert {entry['blankTopLines'] for entry in report['pages']} <= {2, 3, 4}
+            assert {entry['blankTopLines'] for entry in report['pages']} <= {1, 2}
             assert all(entry['usedHeight'] <= entry['capacity'] + 1 for entry in report['pages'])
             return report
 
@@ -181,7 +181,7 @@ $$\sum_{i=1}^n i+\int_0^1 x^2 dx$$
                 custom_font_b_path=str(FONTS[1]), hand_math=True,
                 font_size=size, line_height=44)
             matrix_path = tmp / f'matrices-{size}.html'
-            matrix_path.write_text(source)
+            matrix_path.write_text(source, encoding='utf-8')
             page.goto(matrix_path.as_uri())
             page.wait_for_function('window.__renderDone === true')
             assert not errors, errors

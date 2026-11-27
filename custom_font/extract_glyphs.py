@@ -101,7 +101,7 @@ def main():
     ap.add_argument('--variant', choices=['A', 'B', 'C', 'D'], help='select sample from a multi-variant template')
     args = ap.parse_args()
 
-    manifest = json.loads(Path(args.manifest).read_text())
+    manifest = json.loads(Path(args.manifest).read_text(encoding='utf-8'))
     if any('variant' in c for p in manifest['pages'] for c in p['cells']) and not args.variant:
         ap.error('this template contains multiple samples; select --variant A or --variant B')
     page_w_in, page_h_in = manifest["page_size_in"]
@@ -145,7 +145,7 @@ def main():
                     "height_px": int(glyph_img.shape[0]),
                 }
 
-        (glyphs_dir / "meta.json").write_text(json.dumps(meta, indent=2))
+        (glyphs_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding='utf-8')
 
     print(f"Extracted {len(meta)} glyph(s) to {glyphs_dir}")
     if missing:

@@ -106,7 +106,7 @@ def main():
     args.output_manifest.parent.mkdir(parents=True, exist_ok=True)
     manifest = build_manifest()
     generate_pdf(args.output_pdf, manifest)
-    args.output_manifest.write_text(json.dumps(manifest, indent=2) + '\n')
+    args.output_manifest.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
     print(f'Generated {args.output_pdf} (1 page, 2 samples)')
     print(f'Generated {args.output_manifest}')
 

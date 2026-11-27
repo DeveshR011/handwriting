@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -136,6 +137,101 @@ class LegacyLayoutTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(FileNotFoundError):
                 hands.personal_font_options(directory)
+
+
+FONTS_DIR = Path(__file__).resolve().parents[1] / 'fonts'
+
+
+class InstallHandTests(unittest.TestCase):
+    """Adding a hand from .ttf files picked in the app."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.picked = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.addCleanup(shutil.rmtree, self.picked, True)
+
+    def pick(self, name, source='Caveat-Variable.ttf'):
+        path = self.picked / name
+        path.write_bytes((FONTS_DIR / source).read_bytes())
+        return path
+
+    def test_a_single_font_becomes_a_selectable_hand(self):
+        hand = hands.install_hand([self.pick('Neat Hand.ttf')], root=self.root)
+        self.assertEqual(hand.display, 'Neat Hand')
+        self.assertTrue((self.root / 'Neat Hand' / 'A.ttf').is_file())
+        with isolated_hands(user=self.root):
+            self.assertEqual(hands.available_styles()[0], 'Neat Hand')
+            self.assertEqual(hands.find_hand('Neat Hand').options[1],
+                             str(self.root / 'Neat Hand' / 'A.ttf'))
+
+    def test_font_size_matches_the_stock_letter_height(self):
+        # Caveat's x is ~0.35 em against Kalam's ~0.50, so it is drawn larger.
+        size, line_height = hands.suggest_metrics(FONTS_DIR / 'Caveat-Variable.ttf')
+        self.assertEqual(size, 31)
+        self.assertGreaterEqual(line_height, size * 1.4)
+        self.assertEqual(hands.suggest_metrics(FONTS_DIR / 'Kalam-Regular.ttf')[0], 22)
+
+    def test_variant_suffixes_are_kept_and_the_rest_fill_in_order(self):
+        picked = [self.pick('Mine-B.ttf'), self.pick('Mine-A.ttf'), self.pick('extra.ttf')]
+        hand = hands.install_hand(picked, root=self.root)
+        self.assertEqual(hand.display, 'Mine')
+        options = hand.options
+        self.assertIn('--custom-font-b', options)
+        self.assertIn('--custom-font-c', options)
+        self.assertNotIn('--custom-font-d', options)
+        self.assertEqual((self.root / 'Mine' / 'B.ttf').read_bytes(), picked[0].read_bytes())
+
+    def test_a_handwriting_profile_travels_with_its_font(self):
+        font = self.pick('Mine-A.ttf')
+        font.with_suffix('.handwriting.json').write_text('{}', encoding='utf-8')
+        hands.install_hand([font], root=self.root)
+        self.assertTrue((self.root / 'Mine' / 'A.handwriting.json').is_file())
+
+    def test_adding_the_same_files_again_updates_rather_than_duplicates(self):
+        font = self.pick('Mine.ttf')
+        hands.install_hand([font], root=self.root)
+        hands.install_hand([font], root=self.root)
+        self.assertEqual([p.name for p in self.root.iterdir()], ['Mine'])
+
+    def test_a_different_font_with_the_same_name_never_overwrites(self):
+        existing = make_hand(self.root, 'Mine', 'A')
+        hand = hands.install_hand([self.pick('Mine.ttf')], root=self.root)
+        self.assertEqual(hand.display, 'Mine 2')
+        self.assertEqual((existing / 'A.ttf').read_bytes(), b'')
+
+    def test_a_stock_font_name_is_not_shadowed(self):
+        hand = hands.install_hand([self.pick('kalam.ttf', 'Kalam-Regular.ttf')], root=self.root)
+        self.assertEqual(hand.display, 'kalam (custom)')
+
+    def test_bad_files_are_rejected_before_anything_is_copied(self):
+        broken = self.picked / 'broken.ttf'
+        broken.write_text('not a font', encoding='utf-8')
+        for files, message in [([broken], 'not a readable'),
+                               ([self.picked / 'notes.otf'], 'not a .ttf'),
+                               ([self.pick(f'{n}.ttf') for n in 'abcde'], 'one to four'),
+                               ([], 'one to four')]:
+            with self.subTest(message), self.assertRaisesRegex(ValueError, message):
+                hands.install_hand(files, root=self.root)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_a_font_without_letters_is_rejected(self):
+        from fontTools.fontBuilder import FontBuilder
+        from fontTools.pens.ttGlyphPen import TTGlyphPen
+        builder = FontBuilder(1000, isTTF=True)
+        builder.setupGlyphOrder(['.notdef', 'one'])
+        builder.setupCharacterMap({ord('1'): 'one'})
+        empty = TTGlyphPen(None).glyph()
+        builder.setupGlyf({'.notdef': empty, 'one': empty})
+        builder.setupHorizontalMetrics({'.notdef': (500, 0), 'one': (500, 0)})
+        builder.setupHorizontalHeader(ascent=800, descent=-200)
+        builder.setupNameTable({'familyName': 'Digits', 'styleName': 'Regular'})
+        builder.setupOS2()
+        builder.setupPost()
+        path = self.picked / 'digits.ttf'
+        builder.save(str(path))
+        with self.assertRaisesRegex(ValueError, 'only 0 of the 26'):
+            hands.install_hand([path], root=self.root)
 
 
 class HeadlessTests(unittest.TestCase):

@@ -2,7 +2,8 @@
 
 An open-source tool for turning text and LaTeX math into handwritten-style PDFs.
 Paste your notes or open a text/math file, choose a font, and save your PDF.
-Processing happens locally on your computer.
+Processing happens locally on your computer, except PDFs you choose to have
+Claude read (see below).
 
 ## Install and open the app
 
@@ -21,9 +22,36 @@ Tkinter. If your Python installation does not include it, install your operating
 system's Tkinter package (for example, `python3-tk` on Debian/Ubuntu), or use a
 Python distribution that includes Tk.
 
-1. Paste text into the editor or click **Open text / math file…**.
+1. Paste text into the editor or click **Open text / math / PDF file…**.
 2. Choose a handwriting style and whether to use handwriting for math characters.
+   Click **Add .ttf font…** to write in a handwriting font you already have.
 3. Click **Save handwritten PDF…**, then **Open PDF** to view or print it.
+
+**PDF input.** Opening a PDF loads its contents into the editor, so you can check
+and fix them before saving. There are two ways it is read:
+
+- **With Claude** (the **Read PDFs with Claude** box, on by default): each page is
+  sent as an image to the Anthropic API (model `claude-opus-5-5`), which writes it
+  back as text with LaTeX: matrices, fractions, boxed answers, row operations and
+  symbols such as `→ ⇒ ∴ ✓`, including ones the PDF only draws as shapes. Pages
+  leave your computer and are billed to your API key; the status line shows the
+  tokens used and an approximate cost. The key comes from `ANTHROPIC_API_KEY`,
+  or the app asks for it and can save it in `~/.handwriting/anthropic_api_key`.
+  Scanned PDFs work too. Claude is told to transcribe, never to correct or solve,
+  but check the result against the original before you submit it.
+- **Without Claude** (box unticked, or no key): the PDF's own text is read
+  locally. Lines are joined back into paragraphs, list items keep their own lines,
+  and page numbers are dropped. The PDF needs selectable text, and anything it
+  draws instead of writing as text (matrix brackets, fraction bars, many symbols)
+  is lost; equations come in as plain characters (`πr²`). Pages are read as a
+  single column.
+
+**Your own .ttf fonts.** **Add .ttf font…** takes one to four `.ttf` files of
+one handwriting (files named `X-A.ttf`…`X-D.ttf` become those variants), checks
+each is a real font with letters, and copies them to `~/.handwriting/hands/`.
+They stay in the style list after a restart. The font size is set so its
+lowercase letters match the bundled styles; change `font_size` and `line_height`
+in that hand's `hand.json` to adjust.
 
 If your supplied `BigyanHand-A.ttf` (or `BigyanHand.ttf`) is present in
 `custom_font/output/`, the app selects **My handwriting (Bigyan)** by default.
@@ -74,7 +102,12 @@ via KaTeX with a light hand-drawn wobble applied on top.
 python3 handwrite.py input.txt output.pdf
 ```
 
-That's it — `output.pdf` is ready to print.
+That's it — `output.pdf` is ready to print. The input can also be a PDF
+(`python3 handwrite.py notes.pdf output.pdf`): its own text is reflowed into
+paragraphs and used as-is, without the messy-paste cleanup. Add `--claude` to
+have Claude read the pages instead (exact math; sends page images to the
+Anthropic API using `ANTHROPIC_API_KEY`), and `--save-transcript notes.txt` to
+keep the text it read so you can correct it and render that file.
 
 Options:
 
@@ -113,6 +146,15 @@ baseline on the first rule, clears the margin rule, and picks a font size to
 suit the rule spacing (override with `--font-size`). Display math gets
 padded out to a whole number of ruled lines so the prose after it lands back
 on a line, and anything too wide for the column is stepped down to fit.
+
+A formula too wide for the line, inline or display, is broken across lines
+the way you would by hand: after a `\quad` or a list comma (`x = 1, \; y = 2`),
+otherwise before `=` or an arrow, after a comma, or before a `+`. A box, a
+matrix, or anything inside braces is never broken, so if one of those is
+wider than the page the renderer warns and you split it yourself (a two-line
+`\boxed{\begin{array}{l} ... \\ ... \end{array}}`, for example). A heading
+on a line of its own, such as `# Part B`, always starts on the same page as
+what follows it.
 
 `--custom-font-b` is a second version of your handwriting: each character
 randomly picks one of the two, so repeated letters aren't identical stamps.
@@ -206,10 +248,12 @@ python3 handwrite.py hw_solutions.txt output/natural_handwriting.pdf --clean \
 
 The renderer measures fonts and equations locally in Chromium. It limits prose to
 11 words per line (often fewer with long words or inline math), adds small line
-and word variations, reserves 2–4 blank rules per page, and avoids starting a
-problem in the last four writable lines. Short solutions stay together; longer
-ones continue at prose-line or display-equation boundaries. Use explicit labels
-such as `1.4 #14`, `Problem 1`, or `1.` to identify problems.
+and word variations, leaves 1–2 blank rules at the top of each page, and avoids
+starting a problem in the last four writable lines. Problems follow one another
+down the page with one blank rule between them, and continue onto the next page
+at prose-line or display-equation boundaries. Math is drawn the same size as the
+writing (`--math-scale` makes it larger or smaller). Use explicit labels such as
+`1.4 #14`, `Problem 1`, `Q1.`, or `1.` to identify problems.
 
 `--analyze` prints measured line density, equation breaks, page assignments and
 warnings, and saves an adjacent `.layout.json`. This is a deterministic geometry

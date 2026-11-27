@@ -5,9 +5,124 @@ function mathWidth(el) {
   const ink = el.querySelector('.katex-html');
   return ink ? Math.max(ink.getBoundingClientRect().width, ink.scrollWidth) : el.scrollWidth;
 }
+// Places an expression may be broken across lines, from most to least natural:
+// after a quad space or a spaced list comma ("x = 1, \; y = 2"), before a
+// relation or arrow, after any comma, before a plus. Never inside braces,
+// environments or \left...\right pairs.
+const LIST_SPACES = new Set(['\\;', '\\:', '\\,', '\\ ', '\\quad', '\\qquad']);
+const MATH_BREAKS = [
+  {after: new Set(['\\quad', '\\qquad']), lists: true},
+  {before: new Set(['=', '<', '>', '\\Rightarrow', '\\Leftarrow', '\\Leftrightarrow', '\\implies',
+    '\\iff', '\\to', '\\rightarrow', '\\xrightarrow', '\\xleftarrow', '\\neq', '\\ne', '\\leq', '\\geq', '\\le', '\\ge',
+    '\\approx', '\\equiv', '\\mapsto'])},
+  {after: new Set([','])},
+  {before: new Set(['+'])},
+];
+function mathParts(tex, tier) {
+  const {before = new Set(), after = new Set(), lists = false} = MATH_BREAKS[tier];
+  const token = /\\(?:begin|end)\{[^}]+\}|\\(?:left|right)(?![A-Za-z])|\\[A-Za-z]+|\\.|[{}=<>,+]/g;
+  let depth = 0, env = 0, delimiters = 0, previous = null;
+  const cuts = [];
+  for (const m of tex.matchAll(token)) {
+    const t = m[0];
+    if (depth === 0 && env === 0 && delimiters === 0) {
+      const listBreak = lists && LIST_SPACES.has(t) && previous?.[0] === ','
+        && !tex.slice(previous.index + 1, m.index).trim();
+      if (before.has(t) && tex.slice(0, m.index).trim()) cuts.push(m.index);
+      else if ((after.has(t) || listBreak) && tex.slice(m.index + t.length).trim()) cuts.push(m.index + t.length);
+    }
+    previous = m;
+    if (t.startsWith('\\begin{')) env++;
+    else if (t.startsWith('\\end{')) env--;
+    else if (t === '\\left') delimiters++;
+    else if (t === '\\right') delimiters--;
+    else if (t === '{') depth++;
+    else if (t === '}') depth--;
+  }
+  if (depth || env || delimiters) return [tex];
+  const offsets = [0, ...cuts, tex.length];
+  return offsets.slice(1).map((end, i) => tex.slice(offsets[i], end));
+}
+// Break a display expression into as few lines as possible that each pass
+// fits(), trying the most natural break points first. A piece with no break
+// point left is kept whole (and reported as overwide later).
+function splitToFit(tex, fits, tier = 0) {
+  if (tier >= MATH_BREAKS.length || fits(tex)) return [tex];
+  const parts = mathParts(tex, tier);
+  if (parts.length < 2) return splitToFit(tex, fits, tier + 1);
+  const packed = [];
+  let current = '';
+  for (const part of parts) {
+    if (current && !fits(current + part)) { packed.push(current); current = part; }
+    else current += part;
+  }
+  packed.push(current);
+  // A piece still too wide is broken at the next kind of break point together
+  // with the line before it, so that line fills up instead of standing short
+  // (no lone "v" above "= c_1 [...] + c_2 [...] + ...").
+  const lines = [];
+  for (const piece of packed) {
+    if (fits(piece)) lines.push(piece);
+    else lines.push(...splitToFit((lines.length ? lines.pop() : '') + piece, fits, tier + 1));
+  }
+  return lines;
+}
+// Cut a wide inline expression at every break point of the most natural kind
+// that makes each piece fit; the line filler then packs the pieces like words.
+function inlinePieces(tex, fits, tier = 0) {
+  if (tier >= MATH_BREAKS.length || fits(tex)) return [tex];
+  const parts = mathParts(tex, tier);
+  if (parts.length < 2) return inlinePieces(tex, fits, tier + 1);
+  return parts.flatMap(part => inlinePieces(part, fits, tier + 1));
+}
+// Rejoin neighbouring lines that fit together, so no short piece is left on a
+// line of its own.
+function joinPieces(pieces, fits) {
+  const joined = [];
+  for (const piece of pieces) {
+    const last = joined.length - 1;
+    if (last >= 0 && fits(joined[last] + ' ' + piece)) joined[last] += ' ' + piece;
+    else joined.push(piece);
+  }
+  return joined;
+}
+// An inline expression is one unbreakable unit when lines are filled, so one
+// wider than the column runs off the page. Cut it into pieces that fit; the
+// line filler then wraps between them like words.
+function splitWideInlineMath() {
+  document.querySelectorAll('#source .math-src').forEach(el => {
+    const para = el.closest('.para');
+    if (!para) return;
+    const available = para.clientWidth - 24;  // room for the line's random indent
+    const original = el.dataset.tex;
+    // Measure a handwritten copy on one line, as it will be drawn (written
+    // lines never wrap; here KaTeX would wrap at relations and hide the width).
+    const probe = document.createElement('span');
+    probe.className = 'math-src';
+    probe.style.whiteSpace = 'nowrap';
+    el.after(probe);
+    const fits = tex => {
+      probe.dataset.tex = tex;
+      katex.render(tex, probe, {displayMode: false, throwOnError: false});
+      decorateMath(probe);
+      return mathWidth(probe) <= available;
+    };
+    const pieces = inlinePieces(original, fits).map(tex => tex.trim()).filter(Boolean);
+    probe.remove();
+    if (pieces.length < 2) return;
+    // Spaces between the pieces, so the line filler may break between them.
+    el.replaceWith(...pieces.flatMap((tex, i) => {
+      const piece = document.createElement('span');
+      piece.className = 'math-src';
+      piece.dataset.tex = tex;
+      katex.render(tex, piece, {displayMode: false, throwOnError: false});
+      return i ? [' ', piece] : [piece];
+    }));
+    layoutReport.equations.push({latex: original, inline: true, appliedLines: pieces.length});
+  });
+}
 function prepareEquations() {
   document.querySelectorAll('.display-math-src').forEach(el => {
-    const parts = JSON.parse(el.dataset.parts || '[]');
     const available = el.clientWidth - 32;
     const original = el.dataset.tex;
     function render(tex) {
@@ -15,17 +130,13 @@ function prepareEquations() {
       katex.render(tex, el, {displayMode: true, throwOnError: false});
       decorateMath(el);
     }
-    const lines = [];
-    let current = '';
-    for (const part of parts) {
-      render(current + part);
-      const matrices = ((current + part).match(/\\begin\{(?:[bpBvV]?matrix|array)\}/g) || []).length;
-      if (current && (mathWidth(el) > available || (matrices > 2 && /\\(?:xrightarrow|rightarrow|to)(?![a-z])/.test(current + part)))) {
-        lines.push(current);
-        current = part;
-      } else current += part;
-    }
-    lines.push(current || original);
+    // A chain of more than two matrices joined by arrows reads better broken.
+    const longChain = tex => (tex.match(/\\begin\{(?:[bpBvV]?matrix|array)\}/g) || []).length > 2
+      && /\\(?:xrightarrow|rightarrow|to)(?![a-z])/.test(tex);
+    const fits = tex => { render(tex); return !longChain(tex) && mathWidth(el) <= available; };
+    // Break a display too wide for the page (or a long chain) into lines: at
+    // quad spaces and list commas first, then relations, commas, plus signs.
+    const lines = joinPieces(splitToFit(original, fits).map(t => t.trim()).filter(Boolean), fits);
     for (const tex of lines) {
       const line = document.createElement('div');
       line.className = 'display-math-src';
@@ -57,19 +168,25 @@ function paginate() {
   // as width so strings of short words cannot pack the whole writable column.
   source.querySelectorAll('.para').forEach((para, paragraphId) => {
     const atoms = [];
+    // An atom written with no space before it (the "." after "$x$", the
+    // ")" after "($n = 2$") is glued: no gap, and never the start of a line.
+    let spaced = true;
+    function add(atom, label) {
+      if (label) atom.classList.add('label');
+      if (atoms.length && !spaced) atom.dataset.glue = 'true';
+      atoms.push(atom);
+      spaced = false;
+    }
     function collect(node, label = false) {
       if (node.nodeType === Node.TEXT_NODE) {
-        if (node.textContent.trim()) {
-          for (const word of node.textContent.trim().split(/\s+/)) {
-            const span = document.createElement('span');
-            span.className = 'w'; span.textContent = word;
-            if (label) span.classList.add('label');
-            atoms.push(span);
-          }
+        for (const token of node.textContent.match(/\s+|\S+/g) || []) {
+          if (/^\s/.test(token)) { spaced = true; continue; }
+          const span = document.createElement('span');
+          span.className = 'w'; span.textContent = token;
+          add(span, label);
         }
       } else if (node.matches('.w, .math-src')) {
-        if (label) node.classList.add('label');
-        atoms.push(node);
+        add(node, label);
       } else Array.from(node.childNodes).forEach(child => collect(child, label || node.matches('.label')));
     }
     Array.from(para.childNodes).forEach(node => collect(node));
@@ -84,17 +201,37 @@ function paginate() {
       line.dataset.gap = (layoutConfig.jitter ? .22 + layoutRandom() * .16 : .3);
       para.append(line); words = 0;
     }
+    function place(atom) {
+      if (line.childNodes.length) {
+        const gap = document.createElement('span');
+        gap.textContent = ' '; gap.style.display = 'inline-block';
+        gap.style.width = atom.dataset.glue === 'true' ? '0px' : line.dataset.gap + 'em';
+        line.append(gap);
+      }
+      line.append(atom);
+    }
+    const wordCount = atom => atom.matches('.math-src') ? 0 : 1;
     newLine();
     for (const atom of atoms) {
-      const count = atom.matches('.math-src') ? 0 : 1;
-      const gap = document.createElement('span');
-      gap.textContent = ' '; gap.style.display = 'inline-block';
-      gap.style.width = line.dataset.gap + 'em';
-      if (line.childNodes.length) line.append(gap);
-      line.append(atom);
+      const count = wordCount(atom);
+      place(atom);
       const width = atom.getBoundingClientRect().right - line.getBoundingClientRect().left;
       if (line.childNodes.length > 1 && (width > line.clientWidth - 8 || words + count > 11)) {
-        atom.remove(); gap.remove(); newLine(); line.append(atom);
+        // Move the atom to a new line, with the glued atoms before it, as
+        // long as something stays behind on this line.
+        let first = atom;
+        while (first.dataset.glue === 'true' && first.previousSibling.previousSibling.previousSibling)
+          first = first.previousSibling.previousSibling;
+        const run = [];
+        for (let node = first; node; node = node.nextSibling) run.push(node);
+        first.previousSibling.remove();
+        run.forEach(node => node.remove());
+        const moved = run.filter((node, i) => i % 2 === 0);  // drop the gaps between them
+        const carried = moved.slice(0, -1).reduce((n, a) => n + wordCount(a), 0);
+        line.dataset.words = words - carried;
+        newLine();
+        moved.forEach(place);
+        words = carried;
       }
       words += count;
       line.dataset.words = words;
@@ -107,12 +244,13 @@ function paginate() {
     // Paragraphs become splittable at real line boundaries.
     para.replaceWith(...para.children);
   });
-  let page, used, capacity, section;
+  let page, used, capacity, section, onlyHeadings, afterHeading = false;
   function newPage(minHeight = 0) {
+    onlyHeadings = true;  // until something other than a heading is written
     page = document.createElement('div'); page.className = 'page';
     const bottom = parseFloat(getComputedStyle(source).paddingBottom);
-    const choices = [2, 3, 4].filter(n => layoutConfig.pageHeight - layoutConfig.baseTop - n * LH - bottom >= minHeight);
-    const allowed = choices.length ? choices : [2, 3, 4];
+    const choices = [1, 2].filter(n => layoutConfig.pageHeight - layoutConfig.baseTop - n * LH - bottom >= minHeight);
+    const allowed = choices.length ? choices : [1, 2];
     const blank = allowed[Math.floor(layoutRandom() * allowed.length)];
     const top = layoutConfig.baseTop + blank * LH;
     page.style.paddingTop = top + 'px';
@@ -126,16 +264,32 @@ function paginate() {
     const s = getComputedStyle(el);
     return el.offsetHeight + (parseFloat(s.marginTop) || 0) + (parseFloat(s.marginBottom) || 0);
   }
-  for (const group of Array.from(source.children)) {
+  const groups = Array.from(source.children);
+  const groupHeight = (group, count = Infinity) =>
+    Array.from(group.children).slice(0, count).reduce((n, el) => n + height(el), 0);
+  groups.forEach((group, index) => {
     const units = Array.from(group.children);
-    const total = units.reduce((n, el) => n + height(el), 0);
-    if (!page) newPage(total);
+    if (!page) newPage();
     const firstChunk = units.slice(0, 2).reduce((n, el) => n + height(el), 0);
-    // Keep a short solution whole. Long solutions continue at line or equation
-    // boundaries; never put a fresh question in the last four ruled lines.
-    const maxFreshCapacity = layoutConfig.pageHeight - layoutConfig.baseTop - 2 * LH - parseFloat(getComputedStyle(page).paddingBottom);
-    if (used && (capacity - used < Math.max(4 * LH, firstChunk) ||
-        (total <= maxFreshCapacity && total > capacity - used))) newPage(total);
+    const heading = group.dataset.keepWithNext === 'true';
+    // Questions follow one another down the page, one blank ruled line apart
+    // (none at the top of a page or after a heading), and continue onto the
+    // next page at line or equation boundaries.
+    const gap = () => used && !onlyHeadings && !afterHeading ? LH : 0;
+    // A heading on its own (a title, "Part B") goes where what follows it can
+    // start, rather than alone at the foot of a page.
+    if (heading && used && !onlyHeadings) {
+      let j = index, headings = 0;
+      for (; groups[j]?.dataset.keepWithNext === 'true'; j++) headings += groupHeight(groups[j]);
+      const rest = groups[j] ? Math.max(4 * LH, groupHeight(groups[j], 2)) : 0;
+      if (gap() + headings + rest > capacity - used) newPage();
+    }
+    // Never start a question in the last four ruled lines. What follows
+    // headings at the top of a page starts right under them.
+    if (!heading && used && !onlyHeadings && capacity - used - gap() < Math.max(4 * LH, firstChunk)) newPage();
+    let spacing = gap();
+    used += spacing;
+    afterHeading = heading;
     section = null;
     for (let i = 0; i < units.length; i++) {
       const el = units[i];
@@ -153,18 +307,21 @@ function paginate() {
         else if (rest.length === 2 || el.dataset.paragraphStart === 'true') required = Math.max(required, h + (rest[1] ? height(rest[1]) : 0));
       }
       if (used && used + required > capacity) {
-        newPage(); section = null;
+        newPage(); section = null; spacing = 0;
       }
       if (!section) {
         section = document.createElement('div'); section.className = 'problem-block';
         section.dataset.problem = group.dataset.problem; page.append(section);
+        if (spacing) section.style.marginTop = spacing + 'px';
+        spacing = 0;
         layoutReport.pages.at(-1).problems.push(group.dataset.problem);
       }
       section.append(el); used += h;
+      if (!heading) onlyHeadings = false;
       if (h > capacity) layoutReport.warnings.push('Problem ' + group.dataset.problem + ': indivisible block exceeds page height; split this expression manually.');
       layoutReport.pages.at(-1).usedHeight = used;
     }
-  }
+  });
   source.remove();
   document.querySelectorAll('.page .hand-line').forEach(line => {
     const words = Number(line.dataset.words);

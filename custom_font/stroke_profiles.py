@@ -343,7 +343,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     profile = generate_profile(args.font, args.brackets, args.arrow)
     output = args.output or args.font.with_suffix(".handwriting.json")
-    output.write_text(json.dumps(profile, indent=2, ensure_ascii=False) + "\n")
+    output.write_text(json.dumps(profile, indent=2, ensure_ascii=False) + "\n", encoding='utf-8')
     print(f"{output}: calibrated pen width {profile['referenceStrokeEm']:.5f} em")
 
 

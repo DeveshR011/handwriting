@@ -30,7 +30,7 @@ $$\hat{x}+\vec u$$
             custom_font_path=str(fonts/'BigyanHand-A.ttf'), custom_font_b_path=str(fonts/'BigyanHand-B.ttf'),
             custom_font_c_path=str(fonts/'BigyanHand-C.ttf'), custom_font_d_path=str(fonts/'BigyanHand-D.ttf'),
             font_size=size, line_height=44, hand_math=True)
-        path = Path(tmp)/f'{size}.html';path.write_text(html)
+        path = Path(tmp)/f'{size}.html';path.write_text(html, encoding='utf-8')
         page=browser.new_page();page.goto(path.as_uri());page.wait_for_function('window.__renderDone === true')
         report=page.evaluate('window.__layoutReport')
         assert not report['warnings'], report['warnings']

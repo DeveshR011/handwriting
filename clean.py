@@ -154,7 +154,7 @@ FENCE_RE = re.compile(r'```math\s*\n(.*?)```', re.DOTALL)
 INLINE_BACKTICK_RE = re.compile(r'`([^`\n]+?)`')
 DOLLAR_DISPLAY_RE = re.compile(r'\$\$(.+?)\$\$', re.DOTALL)
 DOLLAR_INLINE_RE = re.compile(r'(?<!\$)\$(?!\$)(.+?)(?<!\$)\$(?!\$)')
-HEADING_RE = re.compile(r'^\s*(?:#{1,6}\s+.*|\d+(?:\.\d+)*\s*#\d+|(?:Problem|Question)\s+\d+|\d+[.)](?=\s))\s*(?:—|-|:)?\s*', re.I)
+HEADING_RE = re.compile(r'^\s*(?:#{1,6}\s+.*|\d+(?:\.\d+)*\s*#\d+|(?:Problem|Question)\s+\d+|Q\d+[.)]?(?=\s|$)|\d+[.)](?=\s))\s*(?:—|-|:)?\s*', re.I)
 
 
 def equation_parts(latex: str):
@@ -249,7 +249,8 @@ def parse_blocks(text: str, grouped: bool = False):
                 continue
             m = HEADING_RE.match(line)
             if m:
-                label = m.group(0).rstrip()
+                # A Markdown heading is written without its leading #s.
+                label = re.sub(r'^\s*#{1,6}\s+', '', m.group(0)).rstrip()
                 rest = line[m.end():]
                 segs = [('label', label)]
                 if rest.strip():
@@ -283,7 +284,7 @@ def parse_inline(line: str):
 
 
 if __name__ == '__main__':
-    with open('example_input.txt') as f:
+    with open('example_input.txt', encoding='utf-8') as f:
         raw = f.read()
     cleaned, notes = clean_messy_text(raw)
     print("=== NOTES ===")

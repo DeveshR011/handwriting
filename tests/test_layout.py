@@ -7,6 +7,13 @@ import clean
 
 
 class ParserTests(unittest.TestCase):
+    def test_q_number_labels_start_a_problem(self):
+        for line, label in [('Q1. State the theorem.', 'Q1.'), ('Q12 Find x.', 'Q12'),
+                            ('Q3.', 'Q3.')]:
+            with self.subTest(line):
+                self.assertEqual(clean.parse_blocks(line)[0][1][0], ('label', label))
+        self.assertEqual(clean.parse_blocks('Quick note')[0][1][0], ('text', 'Quick note'))
+
     def test_chain_preserves_nested_labels_and_delimiters(self):
         matrix = r'\left[\begin{array}{cc}1&2\\3&4\end{array}\right]'
         arrow = r'\xrightarrow{\frac{R_1}{2}}'

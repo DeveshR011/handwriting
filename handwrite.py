@@ -8,6 +8,9 @@ Usage:
     python3 handwrite.py input.txt output.pdf
     python3 handwrite.py input.txt output.pdf --font kalam --seed 3
     python3 handwrite.py input.txt output.pdf --clean   # skip messy-paste cleanup
+    python3 handwrite.py notes.pdf output.pdf           # rewrite a PDF's text
+    python3 handwrite.py notes.pdf output.pdf --claude  # read the PDF with Claude (exact math)
+    python3 handwrite.py input.txt output.pdf --custom-font MyHand.ttf --font-size 30
 
 Fonts available (see fonts/): kalam (default), indieflower, patrickhand,
 caveat, reeniebeanie, shadowsintolight, gochihand.
@@ -29,6 +32,7 @@ except ImportError:
 
 import clean as cleaner
 import paper as paperlib
+import pdf_text
 
 HERE = Path(__file__).resolve().parent
 FONT_DIR = HERE / "fonts"
@@ -264,7 +268,7 @@ def font_resources(font_key, paths):
                 if bounds.bounds:
                     radical = {'path': outline.getCommands(), 'bounds': bounds.bounds}
         profile_path = path.with_suffix('.handwriting.json')
-        profile = json.loads(profile_path.read_text()) if profile_path.exists() else None
+        profile = json.loads(profile_path.read_text(encoding='utf-8')) if profile_path.exists() else None
         resources['HandwritingFont' + suffix] = {'coverage': coverage, 'profile': profile,
                                                'radical': radical}
     return resources
@@ -272,7 +276,7 @@ def font_resources(font_key, paths):
 
 def build_html(blocks, font_key: str, seed: int, jitter: bool, custom_font_path: str = None,
                font_size: int = 22, line_height: int = 40, hand_math: bool = False,
-               math_scale: float = 1.28, custom_font_b_path: str = None,
+               math_scale: float = 1.0, custom_font_b_path: str = None,
                paper: dict = None, hand_delims: bool = True,
                custom_font_c_path: str = None, custom_font_d_path: str = None,
                bracket_stroke_scale: float = 1.0) -> str:
@@ -285,14 +289,18 @@ def build_html(blocks, font_key: str, seed: int, jitter: bool, custom_font_path:
     body_parts = []
     groups = blocks if blocks and blocks[0][0] == 'problem_group' else cleaner.group_problems(blocks)
     for index, (_, children) in enumerate(groups):
-        body_parts.append(f'<div class="problem-block" data-problem="{index + 1}">')
+        # A group that is only a heading (a title, "Part B") is kept with the
+        # group after it when pages are filled.
+        heading_only = (len(children) == 1 and children[0][0] == 'para' and all(
+            kind == 'label' or not value.strip() for kind, value, *_ in children[0][1]))
+        keep = ' data-keep-with-next="true"' if heading_only else ''
+        body_parts.append(f'<div class="problem-block" data-problem="{index + 1}"{keep}>')
         for block in children:
             if block[0] == 'para':
                 body_parts.append(f'<div class="para">{render_segments(block[1], rng, jitter, False)}</div>')
             elif block[0] == 'display_math':
                 latex = html.escape(block[1], quote=True)
-                parts = html.escape(json.dumps(cleaner.equation_parts(block[1])), quote=True)
-                body_parts.append(f'<div class="display-math-src" data-tex="{latex}" data-parts="{parts}"></div>')
+                body_parts.append(f'<div class="display-math-src" data-tex="{latex}"></div>')
         body_parts.append('</div>')
     body_html = "\n".join(body_parts)
 
@@ -387,7 +395,7 @@ body {{
 .page, #source {{
   width: {page_width}px;
 {body_paint}
-  padding-right: 110px;
+  padding-right: 56px;
 }}
 .page {{ height: {page_height}px; break-after: page; display: flow-root; }}
 .page:last-child {{ break-after: auto; }}
@@ -409,7 +417,7 @@ body {{
 
 .display-math-src {{
   display: block;
-  margin: 10px 0 14px 12px;
+  margin: 3px 0 5px 12px;
 }}
 
 .math-src, .display-math-src {{
@@ -471,13 +479,14 @@ body {{
   const handwritingConfig = {json.dumps({'resources': resources, 'seed': seed, 'handMath': hand_math, 'handDelims': bool(custom_font_path and hand_math and hand_delims), 'bracketStrokeScale': bracket_stroke_scale})};
   var delimiterConfig = {json.dumps({'enabled': hand_delims_on, 'variants': ['HandwritingFont' + x for x in two_variants], 'seed': seed, 'fontAscent': font_asc, 'fontUpem': font_upem})};
 
-  {(HERE / 'random.js').read_text()}
-  {(HERE / 'delimiters.js').read_text()}
-  {(HERE / 'layout.js').read_text()}
-  {(HERE / 'handwriting.js').read_text()}
+  {(HERE / 'random.js').read_text(encoding='utf-8')}
+  {(HERE / 'delimiters.js').read_text(encoding='utf-8')}
+  {(HERE / 'layout.js').read_text(encoding='utf-8')}
+  {(HERE / 'handwriting.js').read_text(encoding='utf-8')}
 
   decorateProse();
   prepareEquations();
+  splitWideInlineMath();
   document.querySelectorAll('.math-src, .display-math-src').forEach(root => decorateMath(root));
   applyHandDelimiters();
 
@@ -494,7 +503,7 @@ body {{
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("input", help="input text/markdown file with the solution")
+    ap.add_argument("input", help="input text/markdown/LaTeX file, or a PDF with selectable text")
     ap.add_argument("output", help="output PDF path")
     ap.add_argument("--font", choices=list(FONTS.keys()), default="kalam")
     ap.add_argument("--custom-font", metavar="PATH", help="use your own .ttf (e.g. one built from your handwriting) instead of --font")
@@ -503,7 +512,7 @@ def main():
     ap.add_argument("--font-size", type=int, default=None, help="body text size in px (default 22; custom fonts often want more)")
     ap.add_argument("--hand-math", action="store_true", help="render the math in the handwriting font too (KaTeX still does the layout)")
     ap.add_argument("--no-hand-delims", action="store_true", help="keep KaTeX's brackets instead of your handwritten ones (only relevant with --hand-math)")
-    ap.add_argument("--math-scale", type=float, default=1.28, help="size bump for hand-rendered math (default 1.28)")
+    ap.add_argument("--math-scale", type=float, default=1.0, help="size of hand-rendered math relative to the writing (default 1.0, the same size)")
     ap.add_argument("--line-height", type=int, default=40, help="ruled line spacing in px (default 40)")
     ap.add_argument("--seed", type=int, default=1, help="random seed for jitter (change for a different look)")
     ap.add_argument("--clean", action="store_true", help="input is already clean LaTeX/Markdown -- skip messy-paste cleanup")
@@ -513,6 +522,8 @@ def main():
     ap.add_argument('--custom-font-d', metavar='PATH')
     ap.add_argument('--bracket-stroke-scale', type=float, default=1.0, help='bracket pen width relative to nearby handwriting (default 1.0)')
     ap.add_argument('--analyze', action='store_true', help='print measured layout report and save JSON beside PDF')
+    ap.add_argument('--claude', action='store_true', help='read a PDF input with Claude vision for exact math (sends page images to the Anthropic API; needs ANTHROPIC_API_KEY)')
+    ap.add_argument('--save-transcript', metavar='PATH', help='with a PDF input, also save the text it was read as, for editing and re-rendering')
     args = ap.parse_args()
     if any([args.custom_font_b, args.custom_font_c, args.custom_font_d]) and not args.custom_font:
         ap.error('alternate fonts require --custom-font')
@@ -524,9 +535,32 @@ def main():
     if args.font_size is None and not args.paper:
         args.font_size = 22
 
-    raw = Path(args.input).read_text(encoding='utf-8-sig')
+    from_pdf = Path(args.input).suffix.lower() == '.pdf'
+    if args.claude and not from_pdf:
+        ap.error('--claude reads PDF inputs only')
+    if from_pdf and args.claude:
+        import claude_reader
+        try:
+            raw, usage = claude_reader.transcribe_pdf(
+                args.input, progress=lambda done, total: print(
+                    f'Claude: {done}/{total} pages', file=sys.stderr))
+        except claude_reader.TranscriptionError as error:
+            sys.exit(f'Error: {error}')
+        print(f'Claude used {usage.input_tokens:,} input + {usage.output_tokens:,} output '
+              f'tokens (about ${usage.cost:.2f}).', file=sys.stderr)
+    elif from_pdf:
+        try:
+            raw = pdf_text.extract_text(args.input)
+        except pdf_text.PdfTextError as error:
+            sys.exit(f'Error: {error}')
+    else:
+        raw = Path(args.input).read_text(encoding='utf-8-sig')
+    if from_pdf and args.save_transcript:
+        Path(args.save_transcript).write_text(raw, encoding='utf-8')
 
-    if args.clean:
+    # PDF text is already clean prose; the messy-paste heuristics would only
+    # drop lines of it that happen to look like flattened math.
+    if args.clean or from_pdf:
         text = raw
         notes = []
     else:
@@ -574,7 +608,7 @@ def main():
 
     html_path = Path(args.keep_html) if args.keep_html else (HERE / "output" / "_render.html")
     html_path.parent.mkdir(parents=True, exist_ok=True)
-    html_path.write_text(html_doc)
+    html_path.write_text(html_doc, encoding='utf-8')
 
     if sync_playwright is None:
         sys.exit(
@@ -597,7 +631,7 @@ def main():
         if args.analyze:
             report_path = Path(args.output).with_suffix('.layout.json')
             report_path.parent.mkdir(parents=True, exist_ok=True)
-            report_path.write_text(json.dumps(report, indent=2))
+            report_path.write_text(json.dumps(report, indent=2), encoding='utf-8')
             print(json.dumps(report, indent=2))
         if report['warnings']:
             print('Layout warnings: ' + '; '.join(report['warnings']), file=sys.stderr)

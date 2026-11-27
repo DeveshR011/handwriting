@@ -111,7 +111,7 @@ def load_meta(glyph_dirs):
         meta_path = d / "meta.json"
         if not meta_path.exists():
             sys.exit(f"No meta.json in {d} -- run extract_glyphs.py on it first.")
-        for name, info in json.loads(meta_path.read_text()).items():
+        for name, info in json.loads(meta_path.read_text(encoding='utf-8')).items():
             if info["char"] in seen:
                 continue
             info = dict(info)
@@ -179,7 +179,7 @@ def build(glyph_dirs, out_path, family_name, metrics_in, metrics_out, backend="a
         sys.exit("No glyphs found.")
 
     if metrics_in:
-        m = json.loads(Path(metrics_in).read_text())
+        m = json.loads(Path(metrics_in).read_text(encoding='utf-8'))
         x_height, cap_height = m["x_height"], m["cap_height"]
         scale, ascent, descent = m["scale"], m["ascent"], m["descent"]
         placements, _, _, _ = plan(meta, x_height, cap_height)
@@ -196,7 +196,7 @@ def build(glyph_dirs, out_path, family_name, metrics_in, metrics_out, backend="a
         Path(metrics_out).write_text(json.dumps({
             "x_height": x_height, "cap_height": cap_height,
             "scale": scale, "ascent": ascent, "descent": descent,
-        }, indent=2))
+        }, indent=2), encoding='utf-8')
 
     if backend == 'portable' or (backend == 'auto' and fontforge is None) or base_font:
         from portable_font import build as portable_build

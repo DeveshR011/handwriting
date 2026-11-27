@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 DPI = 200
 
-manifest = json.loads(Path("output/manifest.json").read_text())
+manifest = json.loads(Path("output/manifest.json").read_text(encoding='utf-8'))
 page_w_in, page_h_in = manifest["page_size_in"]
 
 font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 60)

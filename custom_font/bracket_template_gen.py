@@ -193,11 +193,11 @@ def main():
     pdf_path.parent.mkdir(parents=True, exist_ok=True)
     manifest = build_manifest()
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path.write_text(json.dumps(manifest, indent=2))
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding='utf-8')
 
     html_content = generate_html(manifest)
     temp_html = pdf_path.with_suffix(".html")
-    temp_html.write_text(html_content)
+    temp_html.write_text(html_content, encoding='utf-8')
 
     with sync_playwright() as p:
         try:

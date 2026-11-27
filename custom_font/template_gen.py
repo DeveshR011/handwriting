@@ -189,8 +189,8 @@ def main():
 
     html_path = Path(args.keep_html) if args.keep_html else Path("output/_template.html")
     html_path.parent.mkdir(parents=True, exist_ok=True)
-    html_path.write_text(html_doc)
-    Path(args.output_manifest).write_text(json.dumps(manifest, indent=2))
+    html_path.write_text(html_doc, encoding='utf-8')
+    Path(args.output_manifest).write_text(json.dumps(manifest, indent=2), encoding='utf-8')
 
     with sync_playwright() as p:
         try:

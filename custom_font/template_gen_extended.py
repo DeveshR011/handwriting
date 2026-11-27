@@ -19,7 +19,7 @@ def main():
             browser = p.chromium.launch(args=['--no-sandbox'], channel='chrome')
         for name, charset, label in [('set3', 'alphabet', 'Set 3 / Variant C'), ('set4', 'alphabet', 'Set 4 / Variant D'), ('math2', 'math', 'Math Set 2')]:
             manifest = build_manifest(charset, label)
-            (args.output_dir / f'manifest_{name}.json').write_text(json.dumps(manifest, indent=2))
+            (args.output_dir / f'manifest_{name}.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
             page = browser.new_page()
             page.set_content(build_html(manifest))
             page.pdf(path=str(args.output_dir / f'template_{name}.pdf'), print_background=True, prefer_css_page_size=True)
