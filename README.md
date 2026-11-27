@@ -210,8 +210,9 @@ reliable.
   displacement filter for a hand-drawn wobble, rather than trying to force
   matrices into a shaky handwriting font (which doesn't typeset well and
   looks worse than clean math would).
-- Pages are Letter-sized ruled paper with a left margin line; the ruled
-  background tiles seamlessly across page breaks.
+- Pages are Letter-sized ruled paper with a left margin line. The rules are
+  drawn as evenly spaced lines on every page (not a repeating background, which
+  PDF viewers can show unevenly), and every line of writing sits on a rule.
 - `--seed` controls the jitter's randomness — same input + same seed always
   produces the identical PDF; change the seed for a different "pass."
 
@@ -252,7 +253,12 @@ and word variations, leaves 1–2 blank rules at the top of each page, and avoid
 starting a problem in the last four writable lines. Problems follow one another
 down the page with one blank rule between them, and continue onto the next page
 at prose-line or display-equation boundaries. Math is drawn the same size as the
-writing (`--math-scale` makes it larger or smaller). Use explicit labels such as
+writing (`--math-scale` makes it larger or smaller). A displayed formula takes
+whole ruled lines and is written as on paper: its baseline on a rule, or its
+middle on a rule when that is more compact (a fraction bar on the rule, a
+two-row matrix with a row either side), and it never runs into the writing
+above or below. Matrix rows of fractions get a little extra space so the
+digits do not touch. Use explicit labels such as
 `1.4 #14`, `Problem 1`, `Q1.`, or `1.` to identify problems.
 
 `--analyze` prints measured line density, equation breaks, page assignments and

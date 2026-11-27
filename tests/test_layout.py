@@ -25,6 +25,25 @@ class ParserTests(unittest.TestCase):
             self.assertEqual(part.count(r'\left'), part.count(r'\right'))
             self.assertEqual(part.count(r'\begin'), 2)
 
+    def test_fraction_rows_get_a_gap(self):
+        import handwrite
+        space = handwrite.space_fraction_rows
+        plain = r'\begin{bmatrix}1&2\\3&4\end{bmatrix}'
+        self.assertEqual(space(plain), plain)
+        self.assertEqual(space(r'\begin{aligned}a&=\frac12\\b&=c\end{aligned}'),
+                         r'\begin{aligned}a&=\frac12\\b&=c\end{aligned}')
+        self.assertEqual(
+            space(r'\begin{bmatrix}-\dfrac{1}{2}&0\\\frac12&1\\1&2\\3&4\end{bmatrix}'),
+            r'\begin{bmatrix}-\dfrac{1}{2}&0\\[0.7em]\frac12&1\\[0.35em]1&2\\3&4\end{bmatrix}')
+        # A row below plain numbers, an existing gap, and nested matrices.
+        self.assertEqual(
+            space(r'\left[\begin{array}{cc|c}1&0&1\\0&\frac13&2\\[2pt]0&\frac13&3\end{array}\right]'),
+            r'\left[\begin{array}{cc|c}1&0&1\\[0.2em]0&\frac13&2\\[2pt]0&\frac13&3\end{array}\right]')
+        self.assertEqual(
+            space(r'\begin{bmatrix}\begin{bmatrix}\frac12\\1\end{bmatrix}&x\\3&4\end{bmatrix}'),
+            r'\begin{bmatrix}\begin{bmatrix}\frac12\\[0.35em]1\end{bmatrix}&x\\[0.35em]3&4\end{bmatrix}')
+        self.assertEqual(space(r'\begin{bmatrix}\frac12&2'), r'\begin{bmatrix}\frac12&2')
+
     def test_does_not_split_nested_equals(self):
         tex = r'\begin{aligned}a&=b\\c&=d\end{aligned}'
         self.assertEqual(clean.equation_parts(tex), [tex])

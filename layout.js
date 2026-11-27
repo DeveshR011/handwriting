@@ -149,16 +149,104 @@ function prepareEquations() {
     layoutReport.equations.push({latex: original, appliedLines: lines.length});
   });
 }
-// Keep the ruled grid: pad each display-math block out to a whole number of
-// ruled lines, so the prose after it lands back on a line.
-function padDisplayMathToRules() {
-  const LH = layoutConfig.lineHeight;
-  document.querySelectorAll('.display-math-src').forEach(el => {
-    const st = getComputedStyle(el);
-    const mt = parseFloat(st.marginTop) || 0, mb = parseFloat(st.marginBottom) || 0;
-    const total = el.offsetHeight + mt + mb;
-    const target = Math.ceil(total / LH) * LH;
-    el.style.marginBottom = (mb + (target - total)) + 'px';
+// Ruled paper drawn as real lines. A CSS gradient repeating every line prints
+// as a shading that PDF viewers draw unevenly (some rules vanish, others
+// thicken); vector lines come out evenly spaced in every viewer. Rules sit
+// half a pixel above each multiple of the line height, where
+// first_rule_offset() puts the baselines.
+function drawRules(page) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const {pageWidth: width, pageHeight: height, lineHeight: LH, marginColumn} = layoutConfig;
+  const svg = document.createElementNS(ns, 'svg');
+  svg.classList.add('rules');
+  svg.setAttribute('width', width); svg.setAttribute('height', height);
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  svg.setAttribute('aria-hidden', 'true');
+  const rule = (x1, y1, x2, y2, color, stroke) => {
+    const line = document.createElementNS(ns, 'line');
+    Object.entries({x1, y1, x2, y2, stroke: color, 'stroke-width': stroke})
+      .forEach(([name, value]) => line.setAttribute(name, value));
+    svg.append(line);
+  };
+  for (let y = LH; y <= height; y += LH) rule(0, y - 0.5, width, y - 0.5, 'rgba(120, 150, 200, 0.55)', 1);
+  rule(marginColumn + 1, 0, marginColumn + 1, height, 'rgba(214, 84, 84, 0.55)', 2);
+  page.prepend(svg);
+}
+// Keep the writing on the ruled lines: everything takes whole lines, so every
+// line of writing after a formula still sits on a rule. A formula in a line
+// of writing keeps its baseline on the rule; a part of it reaching up to a
+// third of a line past that line just overlaps the neighbouring line, as
+// handwriting does, and a taller part gets whole extra lines.
+function alignMathToRules() {
+  const LH = layoutConfig.lineHeight, slack = 0.3 * LH;
+  const source = document.getElementById('source');
+  const probe = document.createElement('div');
+  probe.className = 'hand-line';
+  const marker = document.createElement('span');
+  marker.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline;';
+  probe.append(marker);
+  source.append(probe);
+  // Where an ordinary line of writing puts its baseline (the rule).
+  const ascent = marker.getBoundingClientRect().top - probe.getBoundingClientRect().top;
+  const descent = LH - ascent;
+  const extraLines = overhang => overhang <= slack ? 0 : Math.ceil((overhang - slack) / LH);
+  // Margins that cancel the overhang within the slack and round the rest up
+  // to whole lines; the line holding the formula then stays a whole number
+  // of lines tall with its baseline on a rule.
+  const margins = (above, below) => [
+    above > ascent ? ascent + extraLines(above - ascent) * LH - above : 0,
+    below > descent ? descent + extraLines(below - descent) * LH - below : 0];
+  source.querySelectorAll('.math-src').forEach(el => {
+    const place = document.createComment('');
+    el.replaceWith(place);
+    probe.replaceChildren(marker, el);
+    const box = el.getBoundingClientRect(), baseline = marker.getBoundingClientRect().top;
+    place.replaceWith(el);
+    const [top, bottom] = margins(baseline - box.top, box.bottom - baseline);
+    el.style.marginTop = top + 'px';
+    el.style.marginBottom = bottom + 'px';
+  });
+  probe.remove();
+  // A displayed formula gets whole lines of its own and stays inside them (a
+  // line of writing above or below fills its line nearly to the edge). On
+  // its lines it is written as on ruled paper: its baseline on a rule or,
+  // when that takes fewer lines, its middle on a rule - a fraction bar on the
+  // rule, a two-row matrix with a row either side of it.
+  const tolerance = 2, gap = 3;
+  source.querySelectorAll('.display-math-src').forEach(el => {
+    el.style.marginTop = el.style.marginBottom = '0px';
+    delete el.dataset.overhang;
+    const formula = el.querySelector('.katex-html');
+    if (!formula) {  // not rendered: just round it up to whole lines
+      el.style.marginBottom = (Math.max(1, Math.ceil(el.offsetHeight / LH)) * LH - el.offsetHeight) + 'px';
+      return;
+    }
+    const mark = marker.cloneNode();
+    formula.before(mark);  // on the formula's own line: its top is the baseline
+    const box = formula.getBoundingClientRect(), baseline = mark.getBoundingClientRect().top;
+    mark.remove();
+    const above = baseline - box.top, below = box.bottom - baseline;
+    const axis = 0.25 * parseFloat(getComputedStyle(formula).fontSize);  // KaTeX's math axis
+    // A formula right below another starts clear of where that one ends.
+    const previous = el.previousElementSibling;
+    const taken = previous && previous.dataset.overhang !== undefined ? Number(previous.dataset.overhang) : -Infinity;
+    const up = Math.min(tolerance, -taken - gap);
+    // Baseline from the top of the formula's lines: on a rule, or the axis on a rule.
+    const onRule = lift => {
+      const k = Math.max(0, Math.ceil((above - lift - ascent - up) / LH));
+      const base = ascent + k * LH + lift;
+      return {base, lines: Math.max(k + 1, Math.ceil((base + below - tolerance) / LH))};
+    };
+    let best = [onRule(0), onRule(axis)].reduce((a, b) => b.lines < a.lines ? b : a);
+    // Something lopsided (a sum with limits) may still fit fewer lines centred.
+    const lines = Math.max(1, Math.ceil((above + below - up - tolerance) / LH));
+    if (lines < best.lines) best = {lines, base: (lines * LH - above - below) / 2 + above};
+    const shift = best.base - (baseline - el.getBoundingClientRect().top);
+    el.style.marginTop = shift + 'px';
+    el.style.marginBottom = (best.lines * LH - shift - el.offsetHeight) + 'px';
+    // How far the formula reaches past the bottom of its last line
+    // (negative: how much of that line it leaves free).
+    el.dataset.overhang = String(best.base + below - best.lines * LH);
   });
 }
 function paginate() {
@@ -254,6 +342,7 @@ function paginate() {
     const blank = allowed[Math.floor(layoutRandom() * allowed.length)];
     const top = layoutConfig.baseTop + blank * LH;
     page.style.paddingTop = top + 'px';
+    if (layoutConfig.rules) drawRules(page);
     document.body.append(page);
     capacity = layoutConfig.pageHeight - top - parseFloat(getComputedStyle(page).paddingBottom);
     if (capacity < LH * 4) throw new Error('Paper/font settings leave fewer than four writable lines');

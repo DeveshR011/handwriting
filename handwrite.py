@@ -37,6 +37,7 @@ import pdf_text
 HERE = Path(__file__).resolve().parent
 FONT_DIR = HERE / "fonts"
 KATEX_DIR = HERE / "assets" / "katex"
+MARGIN_COLUMN = 76  # px from the page's left edge to the red margin line of generated paper
 
 FONTS = {
     "kalam": {
@@ -224,6 +225,73 @@ def re_split_keep_spaces(text: str):
 # HTML building
 # ---------------------------------------------------------------------------
 
+_ROWS_ENV = _re.compile(r'\\(begin|end)\{([a-zA-Z]+\*?)\}')
+_ROW_SPACED = {'matrix', 'bmatrix', 'pmatrix', 'Bmatrix', 'vmatrix', 'Vmatrix', 'array', 'cases'}
+_FRACTION = _re.compile(r'\\[dt]?frac(?![a-zA-Z])')
+_DISPLAY_FRACTION = _re.compile(r'\\dfrac(?![a-zA-Z])')
+
+
+def space_fraction_rows(latex: str) -> str:
+    """Open up the rows of a matrix (array, cases) next to a row of fractions.
+
+    TeX stacks such rows with no gap, so one row's denominators touch the next
+    row's numerators; handwritten digits fill their boxes more than typeset
+    ones and run into each other. "\\\\[gap]" between those rows adds about a
+    third of an em. (The gap only deepens a row to gap + 0.36em, the array
+    strut: a row of \\dfrac is already 0.69em deep, a row of \\frac 0.35em.)
+    """
+    def body_end(start):
+        """Index of the matching \\end, counting nested environments."""
+        depth = 1
+        for match in _ROWS_ENV.finditer(latex, start):
+            depth += 1 if match.group(1) == 'begin' else -1
+            if depth == 0:
+                return match.start()
+        return None
+
+    def rows(body):
+        """Split at top-level \\\\ (outside braces and nested environments)."""
+        parts, depth, start, i = [], 0, 0, 0
+        while i < len(body):
+            if body.startswith('\\begin{', i):
+                depth += 1
+            elif body.startswith('\\end{', i):
+                depth -= 1
+            elif body[i] == '{':
+                depth += 1
+            elif body[i] == '}':
+                depth -= 1
+            elif body.startswith('\\\\', i) and depth == 0:
+                parts.append(body[start:i])
+                start = i = i + 2
+                continue
+            elif body[i] == '\\':
+                i += 1  # skip the escaped character (\{, \}, \\ handled above)
+            i += 1
+        parts.append(body[start:])
+        return parts
+
+    out, position = [], 0
+    for match in _ROWS_ENV.finditer(latex):
+        if match.start() < position or match.group(1) != 'begin' or match.group(2) not in _ROW_SPACED:
+            continue
+        end = body_end(match.end())
+        if end is None:
+            break
+        body = latex[match.end():end]
+        parts = rows(body)
+        joined = parts[0]
+        for above, below in zip(parts, parts[1:]):
+            spaced = not below.lstrip().startswith('[') and (
+                _FRACTION.search(above) or _FRACTION.search(below))
+            gap = ('[0.7em]' if _DISPLAY_FRACTION.search(above) else
+                   '[0.35em]' if _FRACTION.search(above) else '[0.2em]')
+            joined += ('\\\\' + gap if spaced else '\\\\') + below
+        out.append(latex[position:match.end()] + space_fraction_rows(joined))
+        position = end
+    return ''.join(out) + latex[position:]
+
+
 def render_segments(segments, rng, jitter, two_variants=False):
     out = []
     for seg in segments:
@@ -232,7 +300,7 @@ def render_segments(segments, rng, jitter, two_variants=False):
         elif seg[0] == "label":
             out.append(f'<span class="label">{jitter_text(seg[1], rng, jitter, two_variants)}</span>')
         else:  # math
-            latex = html.escape(seg[1], quote=True)
+            latex = html.escape(space_fraction_rows(seg[1]), quote=True)
             out.append(f'<span class="math-src" data-tex="{latex}"></span>')
     return "".join(out)
 
@@ -299,7 +367,7 @@ def build_html(blocks, font_key: str, seed: int, jitter: bool, custom_font_path:
             if block[0] == 'para':
                 body_parts.append(f'<div class="para">{render_segments(block[1], rng, jitter, False)}</div>')
             elif block[0] == 'display_math':
-                latex = html.escape(block[1], quote=True)
+                latex = html.escape(space_fraction_rows(block[1]), quote=True)
                 body_parts.append(f'<div class="display-math-src" data-tex="{latex}"></div>')
         body_parts.append('</div>')
     body_html = "\n".join(body_parts)
@@ -341,22 +409,10 @@ def build_html(blocks, font_key: str, seed: int, jitter: bool, custom_font_path:
         base_top = first_rule_offset(
             custom_font_path or FONT_DIR / FONTS[font_key]['regular'],
             font_size, line_height)
+    # The rules and margin line of generated paper are drawn per page by
+    # drawRules() in layout.js.
     body_paint = body_bg_css if body_bg_css else """  padding: var(--top-pad) 110px 60px calc(var(--margin-col) + 28px);
-  background-color: #fbf9f2;
-  background-image:
-    linear-gradient(to right, transparent 0, transparent var(--margin-col),
-                     rgba(214, 84, 84, 0.55) var(--margin-col),
-                     rgba(214, 84, 84, 0.55) calc(var(--margin-col) + 2px),
-                     transparent calc(var(--margin-col) + 2px)),
-    repeating-linear-gradient(
-      to bottom,
-      transparent 0,
-      transparent calc(var(--line-height) - 1px),
-      rgba(120, 150, 200, 0.55) calc(var(--line-height) - 1px),
-      rgba(120, 150, 200, 0.55) var(--line-height)
-    );
-  background-position: 0 0, 0 0;
-  background-repeat: repeat, repeat;"""
+  background-color: #fbf9f2;"""
     hand_math_css = ""
     if hand_math:
         hand_math_css = HAND_MATH_CSS.format(
@@ -375,7 +431,7 @@ def build_html(blocks, font_key: str, seed: int, jitter: bool, custom_font_path:
 :root {{
   --line-height: {line_height}px;
   --top-pad: 90px;
-  --margin-col: 76px;
+  --margin-col: {MARGIN_COLUMN}px;
 }}
 
 * {{ box-sizing: border-box; }}
@@ -397,7 +453,8 @@ body {{
 {body_paint}
   padding-right: 56px;
 }}
-.page {{ height: {page_height}px; break-after: page; display: flow-root; }}
+.page {{ height: {page_height}px; break-after: page; display: flow-root; position: relative; z-index: 0; }}
+.rules {{ position: absolute; left: 0; top: 0; z-index: -1; pointer-events: none; }}
 .page:last-child {{ break-after: auto; }}
 #source {{ position:absolute; left:-20000px; top:0; }}
 .problem-block {{ display: flow-root; }}
@@ -475,7 +532,7 @@ body {{
   }}
   withFontsLoaded(function () {{
 
-  var layoutConfig = {json.dumps({'seed': seed, 'jitter': jitter, 'lineHeight': line_height, 'pageHeight': page_height, 'baseTop': base_top})};
+  var layoutConfig = {json.dumps({'seed': seed, 'jitter': jitter, 'lineHeight': line_height, 'pageHeight': page_height, 'pageWidth': page_width, 'baseTop': base_top, 'rules': not paper, 'marginColumn': MARGIN_COLUMN})};
   const handwritingConfig = {json.dumps({'resources': resources, 'seed': seed, 'handMath': hand_math, 'handDelims': bool(custom_font_path and hand_math and hand_delims), 'bracketStrokeScale': bracket_stroke_scale})};
   var delimiterConfig = {json.dumps({'enabled': hand_delims_on, 'variants': ['HandwritingFont' + x for x in two_variants], 'seed': seed, 'fontAscent': font_asc, 'fontUpem': font_upem})};
 
@@ -490,7 +547,7 @@ body {{
   document.querySelectorAll('.math-src, .display-math-src').forEach(root => decorateMath(root));
   applyHandDelimiters();
 
-  padDisplayMathToRules();
+  alignMathToRules();
   paginate();
   auditHandwriting();
   window.__renderDone = true;
