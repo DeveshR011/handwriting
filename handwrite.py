@@ -581,6 +581,7 @@ def main():
     ap.add_argument('--analyze', action='store_true', help='print measured layout report and save JSON beside PDF')
     ap.add_argument('--claude', action='store_true', help='read a PDF input with Claude vision for exact math (sends page images to the Anthropic API; needs ANTHROPIC_API_KEY)')
     ap.add_argument('--save-transcript', metavar='PATH', help='with a PDF input, also save the text it was read as, for editing and re-rendering')
+    ap.add_argument('--photo', action='store_true', help='make the pages look like phone-camera photos of the paper (darker, uneven light, slight bend and tilt; the text is no longer selectable)')
     args = ap.parse_args()
     if any([args.custom_font_b, args.custom_font_c, args.custom_font_d]) and not args.custom_font:
         ap.error('alternate fonts require --custom-font')
@@ -696,6 +697,9 @@ def main():
         page.pdf(path=args.output, print_background=True, prefer_css_page_size=True)
         browser.close()
 
+    if args.photo:
+        import photo_effect
+        photo_effect.photograph_pdf(args.output, args.output, seed=args.seed)
     print(f"Wrote {args.output}")
 
 

@@ -213,6 +213,11 @@ reliable.
 - Pages are Letter-sized ruled paper with a left margin line. The rules are
   drawn as evenly spaced lines on every page (not a repeating background, which
   PDF viewers can show unevenly), and every line of writing sits on a rule.
+- `--photo` (on by default in the app) makes each page look like a phone
+  photo of the paper: darker and warmer than paper white, unevenly lit with a
+  shadow into the binding, a slight bend and tilt, paper grain, uneven ink,
+  camera softness, noise and JPEG compression. The pages become images, so
+  the text is no longer selectable. The same `--seed` gives the same photos.
 - `--seed` controls the jitter's randomness — same input + same seed always
   produces the identical PDF; change the seed for a different "pass."
 

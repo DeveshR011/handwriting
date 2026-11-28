@@ -27,7 +27,7 @@ $$
 """
 
 
-def render_document(text, output, font=None, hand_math=True, cleanup=False):
+def render_document(text, output, font=None, hand_math=True, cleanup=False, photo=False):
     """Render in an isolated process; keep input and intermediate HTML temporary."""
     font = font or available_styles()[0]
     hand = find_hand(font)
@@ -42,9 +42,11 @@ def render_document(text, output, font=None, hand_math=True, cleanup=False):
             command.append('--hand-math')
         if not cleanup:
             command.append('--clean')
+        if photo:
+            command.append('--photo')
         env = {**os.environ, 'PYTHONIOENCODING': 'utf-8'}
         result = subprocess.run(command, capture_output=True, text=True, env=env,
-                                encoding='utf-8', errors='replace', timeout=180)
+                                encoding='utf-8', errors='replace', timeout=600)
         if result.returncode:
             raise RuntimeError(result.stderr.strip() or result.stdout.strip()
                                or 'PDF generation failed.')
@@ -89,6 +91,7 @@ class HandwritingApp:
                   wraplength=800).pack(anchor='w')
         self.hand_math = tk.BooleanVar(value=True)
         self.cleanup = tk.BooleanVar(value=False)
+        self.photo = tk.BooleanVar(value=True)
         self.use_claude = tk.BooleanVar(value=True)
         ttk.Checkbutton(frame, text='Read PDFs with Claude for exact math and symbols '
                         '(sends page images to Anthropic, billed to your API key)',
@@ -97,6 +100,9 @@ class HandwritingApp:
                         '(unsupported symbols stay typeset)', variable=self.hand_math).pack(anchor='w')
         ttk.Checkbutton(frame, text='Clean up duplicated text from a messy paste',
                         variable=self.cleanup).pack(anchor='w')
+        ttk.Checkbutton(frame, text='Make it look like phone photos of the pages '
+                        '(darker, uneven light, slight bend; text is not selectable)',
+                        variable=self.photo).pack(anchor='w')
         actions = ttk.Frame(frame)
         actions.pack(fill='x', pady=(14, 8))
         self.generate = ttk.Button(actions, text='Save handwritten PDF…', command=self.save)
@@ -258,7 +264,8 @@ class HandwritingApp:
                     initialfile='handwritten-notes.pdf', filetypes=[('PDF document', '*.pdf')])
         if not output:
             return
-        options = (text, output, self.font.get(), self.hand_math.get(), self.cleanup.get())
+        options = (text, output, self.font.get(), self.hand_math.get(), self.cleanup.get(),
+                   self.photo.get())
         self.busy = True
         self.generate.config(state='disabled')
         self.open_button.config(state='disabled')
