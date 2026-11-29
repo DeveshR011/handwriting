@@ -148,7 +148,7 @@ make this safe rather than magic: the model cannot act outside the schema
 is reversible, because the previous spec is still on disk; and the mapping
 from complaint to patch is unit-testable without rendering anything.
 
-Use `claude-opus-5` with structured outputs, so the response is schema-valid
+Use a vision-capable model with structured outputs, so the response is schema-valid
 by construction rather than by parsing and hoping. Cache the stable half of
 the prompt — system text plus parameter schema — and each revision costs a
 fraction of a cent, since the variable part is one page image and one report.
@@ -218,7 +218,7 @@ The headline feature, deliberately last.
 
 - Define the RenderPatch schema and validator
 - Page-context assembly: spec, report and page image
-- Claude integration via structured outputs
+- Model integration via structured outputs
 - Revision history with accept and reject
 
 ### Backlog — not on the critical path

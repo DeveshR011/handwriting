@@ -41,6 +41,11 @@ input.txt ──▶ clean.py ──▶ handwrite.py ──▶ ┌── headless
                          equations, glyph fallbacks)
 ```
 
+Two optional stages sit at the ends: a PDF input is first turned into text
+(`pdf_text.py` locally, or `claude_reader.py` through the Anthropic API), and
+with `--photo` the printed PDF is re-photographed page by page by
+`photo_effect.py`.
+
 The return path is the unusual part. Chromium hands measured geometry back to
 Python, which surfaces it through `--analyze` and as render warnings. That is
 what makes the layout auditable rather than only visual.
@@ -53,22 +58,26 @@ as JSON. **Browser to Python** is one JSON object, `window.__layoutReport`.
 
 | File | Lines | Responsibility |
 |---|---|---|
-| `handwrite.py` | 612 | CLI, font embedding, paper geometry, the HTML document template, Playwright driving. About half is one f-string. |
-| `clean.py` | 296 | Messy-paste repair, block parsing, inline segmentation, safe equation splitting. Pure functions, no I/O. |
+| `handwrite.py` | 707 | CLI, font embedding, paper geometry, the HTML document template, Playwright driving, row spacing for matrices of fractions. About half is one f-string. |
+| `clean.py` | 297 | Messy-paste repair, block parsing, inline segmentation, safe equation splitting. Pure functions, no I/O. |
 | `handwriting.js` | 269 | Per-glyph font selection from coverage sets; redraws brackets, vector arrows and radicals as SVG; writes the handwriting audit. |
-| `app.py` | 168 | Tkinter editor. Renders on a worker thread, polls a queue, surfaces cleanup notes as a warning dialog. |
-| `layout.js` | 185 | Equation line-splitting, word-atom line breaking, pagination with widow control, the layout report. |
+| `app.py` | 316 | Tkinter editor. Opens text and PDFs, renders on a worker thread, polls a queue, surfaces cleanup notes as a warning dialog. |
+| `layout.js` | 431 | Equation line-splitting (display and inline), the ruled lines, placing math on the rules, word-atom line breaking, pagination, the layout report. |
 | `delimiters.js` | 142 | Swaps KaTeX's stretchy delimiters for handwritten glyphs, and the canvas ink measurement that positions them. |
 | `random.js` | 9 | The one seeded generator every layer draws from, so a `--seed` reproduces a render exactly. |
 | `paper.py` | 114 | Rasterize a page, find ruled lines and the margin rule by pixel coverage, return resolution-independent fractions. |
-| `hands.py` | 163 | Handwriting profile discovery: bundled fonts and your own hand directories, and the flags each needs. GUI-free so it stays testable headless. |
-| `custom_font/` | ~630 | Charset definitions, template generators, glyph extraction, two font-building backends, stroke-profile calibration. |
-| `tests/` | ~700 | Unit modules, two browser suites, a synthetic-hand fixture generator, one visual-acceptance PDF generator. |
+| `hands.py` | 279 | Handwriting profile discovery and `.ttf` installation: bundled fonts and your own hand directories, and the flags each needs. GUI-free so it stays testable headless. |
+| `pdf_text.py` | 150 | A PDF's own text layer, rejoined into paragraphs (PyMuPDF). |
+| `claude_reader.py` | 223 | PDF pages transcribed to text and LaTeX through the Anthropic API, with cost reporting. |
+| `photo_effect.py` | 168 | After printing: re-photographs each page (bend, tilt, light, grain, camera) into an image PDF. |
+| `custom_font/` | ~1600 | Charset definitions, template generators, glyph extraction, two font-building backends, stroke-profile calibration. |
+| `tests/` | ~1400 | Unit modules, two browser suites, a synthetic-hand fixture generator, one visual-acceptance PDF generator. |
 
 Dependencies are deliberately thin: Playwright drives Chromium, fontTools reads
-vertical metrics and glyph outlines, Pillow and NumPy do ruled-line detection
-and stroke analysis, and KaTeX is vendored locally so rendering never touches
-the network. No web framework, no build step, no bundler.
+vertical metrics and glyph outlines, Pillow and NumPy do ruled-line detection,
+stroke analysis and the photo finish, PyMuPDF reads and rasterises PDFs, the
+Anthropic SDK is used only when a PDF is sent for transcription, and KaTeX is
+vendored locally so rendering never touches the network. No web framework, no build step, no bundler.
 
 ## Decisions worth knowing before you change things
 
@@ -193,9 +202,16 @@ Both paper paths now carry the correction. For a supplied page,
 `paper_layout()` derives it from the detected first rule
 (`pad_top = first_line - baseline_in_box`). For the generated paper,
 `first_rule_offset()` derives it from the font's own vertical metrics and the
-rule spacing: the background paints its rule in the last pixel of each
-line-height band, so rule centres sit half a pixel above each multiple of the
-spacing, and the padding is whatever shifts the first baseline onto one.
+rule spacing: `drawRules()` in `layout.js` draws each page's rules as SVG lines
+half a pixel above each multiple of the spacing (vector lines, not a repeating
+gradient, which PDF viewers render unevenly), and the padding is whatever
+shifts the first baseline onto one.
+
+Math keeps the invariant by occupying whole lines. `alignMathToRules()` keeps an
+inline formula's baseline on the rule and gives it extra lines only when it
+reaches well past its own; a displayed formula is placed with its baseline on
+a rule, or its math axis on a rule when that needs fewer lines (a fraction bar
+on the rule), and never overlaps the ink of the line or formula next to it.
 
 Both are computed from metrics, never tuned by eye — a hardcoded offset is
 wrong the moment the font or the size changes. `tests/test_ruled_paper.py`

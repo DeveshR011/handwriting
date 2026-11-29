@@ -35,9 +35,14 @@ Do not commit private documents, handwriting scans, generated PDFs, or credentia
 
 ## Project structure
 
+- `app.py`: the Tkinter desktop app.
 - `clean.py`: input cleanup, text/math parsing, and equation splitting.
 - `handwrite.py`: fonts, HTML generation, and PDF rendering through Chromium.
-- `layout.js`: measured page layout.
+- `layout.js`: measured page layout: wrapping wide formulas, placing math on
+  the ruled lines, pagination.
+- `photo_effect.py`: the phone-photo finish for rendered pages.
+- `pdf_text.py`: reading a PDF's own text layer.
+- `claude_reader.py`: transcribing PDF pages through the Anthropic API.
 - `handwriting.js`: handwritten math and glyph selection.
 - `delimiters.js`: handwritten stretchy brackets and their ink measurement.
 - `random.js`: the shared seeded generator.

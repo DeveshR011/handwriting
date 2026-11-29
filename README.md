@@ -1,79 +1,184 @@
 # Handwriting
 
-An open-source tool for turning text and LaTeX math into handwritten-style PDFs.
-Paste your notes or open a text/math file, choose a font, and save your PDF.
-Processing happens locally on your computer, except PDFs you choose to have
-Claude read (see below).
+[![Tests](https://github.com/DeveshR011/handwriting/actions/workflows/tests.yml/badge.svg)](https://github.com/DeveshR011/handwriting/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
 
-## Install and open the app
+Turn typed notes, LaTeX math and PDFs into handwritten pages on ruled notebook
+paper: in a handwriting font or your own handwriting, with real fractions,
+matrices and row reductions, and, if you like, looking like you photographed
+each page with your phone.
 
-Use Python 3.10 or newer:
+| Clean output | With the phone-photo look (`--photo`) |
+|---|---|
+| ![A page rendered in handwriting on ruled paper](docs/images/sample-clean.png) | ![The same page made to look like a phone photo](docs/images/sample-photo.jpg) |
+
+> Based on **[handwriting](https://github.com/Bigyan1313/handwriting)** by
+> **Bigyan Dhakal** ([Bigyan1313](https://github.com/Bigyan1313)). See [Credits](#credits).
+
+## Features
+
+- **Math that is actually handwritten.** KaTeX lays out fractions, matrices,
+  augmented matrices, row operations and boxed answers; the characters,
+  brackets, square roots and vector arrows are then swapped for handwriting.
+- **Your own handwriting.** Add any handwriting `.ttf`, or build a font from
+  your own samples. Up to four variants of one hand alternate, so repeated
+  letters are never identical stamps.
+- **PDFs in.** Open a PDF and its pages are transcribed into editable text and
+  LaTeX, including math the PDF only draws, or read from its own text layer.
+- **Writing that sits on the lines.** Evenly ruled pages; every line of writing
+  rests on a rule, and fractions and matrices fit between the rules without
+  running into the lines around them.
+- **Layout like a person's.** Long formulas break where you would break them by
+  hand, problems follow one another down the page, and headings stay with what
+  follows.
+- **A phone-photo finish.** Darker, warmer, unevenly lit pages with a slight
+  bend, paper grain and camera noise.
+- **Reproducible and local.** The same input and `--seed` give the same PDF.
+  Everything runs on your computer, except PDFs you choose to send for
+  transcription.
+
+## How it works
+
+```mermaid
+flowchart TD
+    notes["Typed notes<br/>.txt .md .tex"] --> editor
+    pdf["A PDF"] --> read{"AI reading<br/>turned on?"}
+    read -->|yes| vision["Page images go to the<br/>Anthropic API and come<br/>back as text + LaTeX"]
+    read -->|no| layer["The PDF's own<br/>text layer"]
+    vision --> editor["Editor<br/>check and fix the text"]
+    layer --> editor
+    editor --> parse["clean.py<br/>prose and math blocks"]
+    parse --> html["handwrite.py<br/>one self-contained HTML page"]
+    html --> chromium["Headless Chromium<br/>typeset, handwrite, lay out"]
+    chromium --> photo{"Phone-photo<br/>look?"}
+    photo -->|yes| finish["photo_effect.py<br/>light, bend, grain, camera"]
+    photo -->|no| done(["Handwritten PDF"])
+    finish --> done
+```
+
+The renderer does not guess how big things are. It builds one HTML page with
+everything embedded (fonts, KaTeX, your text, the settings), opens it in
+headless Chromium, and makes every line-break and page-break decision from the
+geometry Chromium actually rendered. The measurements come back to Python as a
+report, which is where warnings and `--analyze` come from.
+
+```mermaid
+sequenceDiagram
+    participant P as handwrite.py
+    participant C as Headless Chromium
+    P->>C: HTML with fonts, KaTeX, text and settings embedded
+    Note over C: KaTeX typesets every formula
+    Note over C: handwriting.js and delimiters.js swap in<br/>your letters, brackets, roots and arrows
+    Note over C: layout.js measures the real ink, wraps wide formulas,<br/>puts the writing on the rules and fills the pages
+    C-->>P: layout report (warnings, page fill, missing glyphs)
+    P->>C: print to PDF
+    C-->>P: the PDF
+```
+
+More detail, and the reasoning behind the design, is in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Install
+
+You need Python 3.10 or newer.
 
 ```sh
+git clone https://github.com/DeveshR011/handwriting.git
+cd handwriting
 python3 -m venv .venv
-source .venv/bin/activate
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
 python -m pip install -r requirements.txt
 python -m playwright install chromium
+```
+
+The desktop app uses Tkinter. If your Python does not include it, install your
+system's Tkinter package (for example `python3-tk` on Debian/Ubuntu). Writing
+onto your own PDF paper (`--paper`) also needs Poppler's `pdfinfo` and
+`pdftoppm` on your `PATH`.
+
+## Use the app
+
+```sh
 python app.py
 ```
 
-On Windows, activate with `.venv\Scripts\activate` instead. The desktop app uses
-Tkinter. If your Python installation does not include it, install your operating
-system's Tkinter package (for example, `python3-tk` on Debian/Ubuntu), or use a
-Python distribution that includes Tk.
+1. Paste text into the editor, or click **Open text / math / PDF file…**.
+2. Pick a handwriting style, or click **Add .ttf font…** to use one you have.
+3. Choose the options:
+   - **Use handwriting for math characters**: math in your handwriting
+     (symbols your font lacks stay typeset).
+   - **Make it look like phone photos of the pages**: the photo finish (on by
+     default).
+   - **Clean up duplicated text from a messy paste**: see [Input](#input).
+4. Click **Save handwritten PDF…**, then **Open PDF**.
 
-1. Paste text into the editor or click **Open text / math / PDF file…**.
-2. Choose a handwriting style and whether to use handwriting for math characters.
-   Click **Add .ttf font…** to write in a handwriting font you already have.
-3. Click **Save handwritten PDF…**, then **Open PDF** to view or print it.
+### Opening a PDF
 
-**PDF input.** Opening a PDF loads its contents into the editor, so you can check
-and fix them before saving. There are two ways it is read:
+A PDF is loaded into the editor first, so you can check and fix it before
+saving. It can be read two ways:
 
-- **With Claude** (the **Read PDFs with Claude** box, on by default): each page is
-  sent as an image to the Anthropic API (model `claude-opus-5-5`), which writes it
-  back as text with LaTeX: matrices, fractions, boxed answers, row operations and
-  symbols such as `→ ⇒ ∴ ✓`, including ones the PDF only draws as shapes. Pages
-  leave your computer and are billed to your API key; the status line shows the
-  tokens used and an approximate cost. The key comes from `ANTHROPIC_API_KEY`,
-  or the app asks for it and can save it in `~/.handwriting/anthropic_api_key`.
-  Scanned PDFs work too. Claude is told to transcribe, never to correct or solve,
-  but check the result against the original before you submit it.
-- **Without Claude** (box unticked, or no key): the PDF's own text is read
-  locally. Lines are joined back into paragraphs, list items keep their own lines,
-  and page numbers are dropped. The PDF needs selectable text, and anything it
-  draws instead of writing as text (matrix brackets, fraction bars, many symbols)
-  is lost; equations come in as plain characters (`πr²`). Pages are read as a
-  single column.
+- **With AI transcription** (the **Read PDFs with Claude** box, on by default):
+  each page is sent as an image to the Anthropic API, which writes it back as
+  text with LaTeX: matrices, fractions, boxed answers, row operations and
+  symbols such as `→ ⇒ ∴`, including ones the PDF only draws as shapes.
+  Scanned PDFs work too. Pages leave your computer and are billed to your API
+  key; the status line shows the tokens used and an approximate cost. The key
+  comes from `ANTHROPIC_API_KEY`, or the app asks for it and can save it in
+  `~/.handwriting/anthropic_api_key`. The model is told to transcribe, never to
+  correct or solve, but check the result before you submit it.
+- **From the PDF's own text** (box unticked, or no key): read locally. Lines are
+  joined back into paragraphs and page numbers dropped, but anything the PDF
+  draws rather than types (matrix brackets, fraction bars, roots, many symbols)
+  is missing, and the app warns you about it. The PDF needs selectable text.
 
-**Your own .ttf fonts.** **Add .ttf font…** takes one to four `.ttf` files of
-one handwriting (files named `X-A.ttf`…`X-D.ttf` become those variants), checks
-each is a real font with letters, and copies them to `~/.handwriting/hands/`.
-They stay in the style list after a restart. The font size is set so its
-lowercase letters match the bundled styles; change `font_size` and `line_height`
-in that hand's `hand.json` to adjust.
+## Command line
 
-If your supplied `BigyanHand-A.ttf` (or `BigyanHand.ttf`) is present in
-`custom_font/output/`, the app selects **My handwriting (Bigyan)** by default.
-It also uses any B, C, and D font variants in that folder, along with their
-adjacent `.handwriting.json` profiles, for your alternate letters, brackets,
-and arrows. Leave **Use handwriting for math characters** enabled to use your
-handwriting for equations too. Symbols absent from your samples stay typeset.
-Square roots use the radical outline from your actual font; root bars and
-fraction bars match the sample profile's pen weight. Letters inside roots,
-summation signs, and integral signs also use your font when those glyphs exist.
-The editor shows typed text; your handwriting appears in the saved PDF.
-Personal font files stay local and are not included in the GitHub repository.
-Without them, the app offers the bundled handwriting styles.
+```sh
+python handwrite.py notes.txt notes.pdf
+```
 
-Supported inputs are UTF-8 `.txt`, `.md`, and `.tex` files containing prose and
-LaTeX math snippets. Use `$...$` for inline math and `$$...$$` or fenced `math`
-blocks for display equations. Full LaTeX documents (`\documentclass`, packages,
-etc.), Word documents, PDFs, and images are not input formats. Markdown support
-is limited to the parser's text and math conventions, not a full Markdown engine.
-Unsupported handwritten symbols retain their typeset forms.
+| Option | What it does |
+|---|---|
+| `--font kalam` | Bundled style: `kalam` (default), `indieflower`, `patrickhand`, `caveat`, `reeniebeanie`, `shadowsintolight`, `gochihand` |
+| `--custom-font A.ttf` | Write in your own font; add `--custom-font-b/-c/-d` for alternate versions of the same hand |
+| `--hand-math` | Write the math in the handwriting too (KaTeX still does the layout) |
+| `--photo` | The phone-photo finish (pages become images; text is no longer selectable) |
+| `--font-size 28` / `--line-height 41` | Writing size and rule spacing in px |
+| `--math-scale 1.0` | Math size relative to the writing |
+| `--paper page.pdf` | Write onto your own ruled page (PDF or image) |
+| `--seed 7` | A different handwriting "pass"; the same seed gives the same PDF |
+| `--clean` | Input is already clean Markdown/LaTeX: skip the messy-paste cleanup |
+| `--no-jitter` | No per-word wobble |
+| `--claude` / `--save-transcript t.txt` | For a PDF input: transcribe it with the Anthropic API, and keep the text it read |
+| `--no-hand-delims` | Keep typeset brackets instead of handwritten ones |
+| `--bracket-stroke-scale 0.8` | Pen weight of handwritten brackets |
+| `--analyze` | Print the measured layout report and save it as `.layout.json` |
+| `--keep-html out.html` | Keep the intermediate HTML for debugging |
+
+`python handwrite.py --help` lists everything. A PDF can be the input too
+(`python handwrite.py notes.pdf out.pdf`); its text layer is used unless you
+add `--claude`.
+
+### Writing onto your own ruled page
+
+```sh
+python handwrite.py notes.txt out.pdf --paper my_goodnotes_page.pdf \
+  --custom-font Hand-A.ttf --custom-font-b Hand-B.ttf --hand-math
+```
+
+`--paper` takes a ruled page (a PDF or an image, for example exported from
+GoodNotes), finds its ruled lines and margin automatically, matches the line
+spacing, lands the first line of writing on the first rule, and picks a font
+size to suit (override with `--font-size`).
+
+## Input
+
+Write prose as plain text, inline math as `$...$`, and displayed math as
+`$$...$$` or a fenced `math` block:
 
 ```text
+Q1. Solve the quadratic.
 The area of a circle is $A = \pi r^2$.
 
 $$
@@ -81,255 +186,179 @@ x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}
 $$
 ```
 
-## Open source and contributions
+Label problems explicitly (`Q1.`, `Problem 1`, `1.4 #14`, `1.`) so they are
+laid out as problems; a heading on a line of its own, such as `# Part B`,
+always starts on the same page as what follows it. Input files are UTF-8
+`.txt`, `.md` or `.tex` with prose and LaTeX snippets, not full LaTeX
+documents (`\documentclass`, packages) or full Markdown.
 
-You can use, modify, fork, redistribute, and contribute to the project under the
-[MIT license](LICENSE). Keep its copyright and license notice with copies.
-Bundled fonts and KaTeX retain their [third-party licenses](THIRD_PARTY_NOTICES.md).
-See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tests, and pull requests.
+**Messy-paste cleanup** (the default on the command line; `--clean` turns it
+off) repairs text copied out of a page that shows math both as an image and as
+a flattened plain-text fallback: fenced `math` blocks are trusted as LaTeX,
+duplicated fallbacks are stripped and debris lines dropped. It is heuristic,
+so it prints what it changed and flags lines it is unsure of. Clean input is
+always more reliable.
 
-## Command-line renderer
+## Page layout
 
-Turns a typed-up math solution (with LaTeX) into a natural-looking
-"handwritten" PDF: ruled notebook paper, a handwriting font, subtle
-per-word jitter so it doesn't read as a uniform font block, and real
-typeset math (fractions, matrices, row reduction, boxed answers, etc.)
-via KaTeX with a light hand-drawn wobble applied on top.
-
-## Quick start
-
-```bash
-python3 handwrite.py input.txt output.pdf
+```mermaid
+flowchart TD
+    a["Typeset every formula with KaTeX"] --> b["Swap in handwritten glyphs,<br/>brackets, roots and arrows"]
+    b --> c["Split formulas wider than the line:<br/>after a quad or list comma, before = or an arrow,<br/>after a comma, before a +"]
+    c --> d["Give each formula whole ruled lines:<br/>baseline on a rule, or its middle on a rule<br/>when that is more compact"]
+    d --> e["Break prose into lines from measured widths<br/>(at most 11 words a line)"]
+    e --> f["Fill pages: problems a blank rule apart,<br/>1-2 blank rules at the top of a page,<br/>headings kept with what follows"]
+    f --> g["Report: page fill, overwide math,<br/>characters the font lacks"]
 ```
 
-That's it — `output.pdf` is ready to print. The input can also be a PDF
-(`python3 handwrite.py notes.pdf output.pdf`): its own text is reflowed into
-paragraphs and used as-is, without the messy-paste cleanup. Add `--claude` to
-have Claude read the pages instead (exact math; sends page images to the
-Anthropic API using `ANTHROPIC_API_KEY`), and `--save-transcript notes.txt` to
-keep the text it read so you can correct it and render that file.
+- **On the rules.** The rules are evenly spaced lines drawn on every page, and
+  every line of writing sits on one. A displayed formula takes whole lines and
+  is written as on paper: its baseline on a rule, or its middle on a rule when
+  that saves a line (a fraction bar on the rule, a two-row matrix with a row
+  either side). It never runs into the writing above or below it. Inline math
+  keeps its baseline on the rule and may reach slightly over the line.
+- **Wide formulas** break where you would break them by hand. A box, a matrix,
+  or anything in braces is never broken; if one of those is wider than the
+  page you get a warning, and can split it yourself (for example a two-line
+  `\boxed{\begin{array}{l} ... \\ ... \end{array}}`). Nothing is ever shrunk to
+  fit.
+- **Matrices of fractions** get a little extra space between rows, so one
+  row's denominators do not touch the next row's numerators.
+- **Natural variation.** Each word gets a small random tilt, offset and ink
+  density, each line a slight drift, and each character a choice among your
+  font variants, all drawn from the seed.
+- `--analyze` prints the measured report (line density, equation breaks, page
+  assignments, warnings, glyph fallbacks) and saves it beside the PDF. It is a
+  geometry check, not a proofreader.
 
-Options:
+## The phone-photo look
 
-```bash
-python3 handwrite.py input.txt output.pdf \
-  --font kalam \        # kalam (default) | indieflower | patrickhand |
-                         # caveat | reeniebeanie | shadowsintolight | gochihand
-  --seed 7 \             # change this to get a different jitter "handwriting pass"
-  --clean \              # input is already clean LaTeX/Markdown -- skip the
-                          # messy-paste cleanup pass (see below)
-  --no-jitter \          # uniform font, no per-word wobble
-  --keep-html out.html   # also save the intermediate HTML, useful for debugging
+`--photo`, on by default in the app, makes each page look like a phone photo of
+the paper rather than a printout. Every page gets its own light and angle from
+the seed.
+
+```mermaid
+flowchart LR
+    page["Rendered page"] --> ink["Ink<br/>uneven pressure,<br/>slight bleed"]
+    ink --> paper["Paper grain"]
+    paper --> shape["Bend and tilt<br/>bulge, curl into the binding,<br/>phone not quite square"]
+    shape --> light["Room light<br/>dimmer and warm, uneven,<br/>gutter shadow, dark corners"]
+    light --> camera["Camera<br/>soft focus, sharpening,<br/>sensor noise"]
+    camera --> jpeg["JPEG page<br/>in the PDF"]
 ```
 
-With a font built from your own handwriting (see `custom_font/`):
+The pages become images, like a scanner app's PDF, so the text is no longer
+selectable. A 25-page document takes about 20 seconds more and comes to about
+6 MB.
 
-```bash
-python3 handwrite.py input.txt output.pdf \
-  --custom-font custom_font/output/BigyanHand.ttf \
-  --font-size 30 --line-height 44 --hand-math
+## Your own handwriting
+
+```mermaid
+flowchart LR
+    have["A handwriting .ttf<br/>you already have"] --> add["App: Add .ttf font...<br/>CLI: --custom-font"]
+    tpl["Print a template<br/>custom_font/template_gen.py"] --> write["Fill it in by hand,<br/>on paper or a tablet"]
+    write --> extract["extract_glyphs.py<br/>cut out each character"]
+    extract --> build["build_font.py<br/>trace them into a .ttf"]
+    build --> add
+    add --> hands["~/.handwriting/hands/<br/>variants A-D + hand.json"]
 ```
 
-### Writing onto your own ruled page
+- **A font you have:** **Add .ttf font…** takes one to four `.ttf` files of one
+  handwriting (files named `X-A.ttf`…`X-D.ttf` become those variants), checks
+  each is a real font with letters, and copies them into
+  `~/.handwriting/hands/`, where they stay in the style list. The size is set
+  so their lowercase letters match the bundled styles; adjust `font_size` and
+  `line_height` in that hand's `hand.json`.
+- **Your own writing:** [custom_font/README.md](custom_font/README.md) walks
+  through filling in templates (on paper or in GoodNotes) and turning them into
+  fonts, including handwritten brackets, arrows and math symbols.
+- **A hand directory** holds up to four variants and an optional `hand.json`:
 
-```bash
-python3 handwrite.py input.txt output.pdf \
-  --custom-font custom_font/output/Hand-A.ttf \
-  --custom-font-b custom_font/output/Hand-B.ttf \
-  --paper my_goodnotes_page.pdf --hand-math
+  ```text
+  ~/.handwriting/hands/my-hand/
+      hand.json     {"display": "My handwriting", "font_size": 30, "line_height": 44}
+      A.ttf  B.ttf  C.ttf  D.ttf
+  ```
+
+  Only `A` is required. Variants may be named `A.ttf` or `<Anything>-A.ttf`.
+  `HANDWRITING_HANDS` adds another directory to search, and the original
+  `custom_font/output/` location is still read. Your own hands are listed
+  before the bundled ones, so one of yours is selected by default.
+
+With `--hand-math`, letters and digits come from whichever variant actually
+contains them; square brackets use centrelines traced from your samples and
+keep a consistent pen weight as a matrix grows (`--bracket-stroke-scale`
+adjusts it); vector arrows and radicals follow your samples too. Characters
+your font lacks stay typeset and are listed in the `--analyze` report.
+Personal fonts and samples are ignored by Git and never leave your computer.
+
+## Development
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -m playwright install chromium
+python -m unittest discover -s tests -v     # unit tests
+python tests/browser_layout.py               # layout in real Chromium
+python tests/browser_handwriting.py          # fonts, brackets, glyph selection
 ```
 
-`--paper` takes a ruled page (PDF or image, e.g. exported from GoodNotes)
-and writes onto it instead of generating ruled paper. It finds the page's
-ruled lines automatically, matches the line spacing, lands the first
-baseline on the first rule, clears the margin rule, and picks a font size to
-suit the rule spacing (override with `--font-size`). Display math gets
-padded out to a whole number of ruled lines so the prose after it lands back
-on a line, and anything too wide for the column is stepped down to fit.
+The browser suites build a synthetic handwriting when no personal fonts are
+present, so they run on any machine and in CI. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for pull requests.
 
-A formula too wide for the line, inline or display, is broken across lines
-the way you would by hand: after a `\quad` or a list comma (`x = 1, \; y = 2`),
-otherwise before `=` or an arrow, after a comma, or before a `+`. A box, a
-matrix, or anything inside braces is never broken, so if one of those is
-wider than the page the renderer warns and you split it yourself (a two-line
-`\boxed{\begin{array}{l} ... \\ ... \end{array}}`, for example). A heading
-on a line of its own, such as `# Part B`, always starts on the same page as
-what follows it.
+| File | Role |
+|---|---|
+| `app.py` | The Tkinter desktop app |
+| `handwrite.py` | Command line, fonts, the HTML page, Chromium and PDF output |
+| `clean.py` | Messy-paste repair, parsing prose and math, splitting equations |
+| `layout.js` | Measured layout: wrapping formulas, placing them on the rules, filling pages |
+| `handwriting.js` / `delimiters.js` | Handwritten glyphs, brackets, roots and arrows |
+| `random.js` | The seeded random generator every layer shares |
+| `photo_effect.py` | The phone-photo finish |
+| `pdf_text.py` / `claude_reader.py` | Reading PDFs from their text layer / with the Anthropic API |
+| `hands.py` | Which handwriting styles exist, and installing `.ttf` hands |
+| `paper.py` | Finding the ruled lines on your own paper |
+| `custom_font/` | Tools for building fonts from your handwriting samples |
+| `fonts/`, `assets/katex/` | Bundled handwriting fonts and KaTeX (no network needed to render) |
+| `docs/` | [Architecture](docs/ARCHITECTURE.md) and [roadmap](docs/ROADMAP.md) |
 
-`--custom-font-b` is a second version of your handwriting: each character
-randomly picks one of the two, so repeated letters aren't identical stamps.
+## Credits
 
-`--hand-math` also renders the *math* in your handwriting instead of KaTeX's
-typeset faces -- KaTeX still does all the layout (stretching brackets,
-aligning matrix columns, drawing arrows), only the characters get swapped.
-Accented things like `\vec x` stay typeset, because KaTeX positions the
-arrow using its own font's metrics and a substituted font puts it in the
-wrong place. Without the flag you get clean typeset math, which is correct
-but reads as printed next to handwriting. `--font-size` matters here: a font
-built from handwriting usually has a smaller x-height than the stock ones,
-so it needs a larger size to match.
+This project is built on **[handwriting](https://github.com/Bigyan1313/handwriting)**
+by **Bigyan Dhakal** ([Bigyan1313](https://github.com/Bigyan1313)), released under
+the MIT license. The original project created the foundation everything here
+stands on:
 
-Run `python3 handwrite.py --help` any time for the full option list.
+- the desktop app and the command-line renderer;
+- handwritten math on top of KaTeX: glyph swapping, handwritten brackets,
+  square roots and vector arrows, and pen weights calibrated from samples;
+- the measured page layout in headless Chromium, and landing the writing on
+  the ruled lines;
+- the toolkit that turns handwriting samples into fonts with several variants;
+- writing onto your own ruled paper, handwriting profiles, the test suites and
+  the architecture notes.
 
-## Input format
+This version adds:
 
-Two ways to feed it text:
+- PDF input, transcribed with the Anthropic API or read from the text layer,
+  with a warning when drawn math is lost;
+- any handwriting `.ttf` as a style, straight from the app;
+- wrapping of formulas too wide for the line, and a compact page layout;
+- evenly drawn ruled lines, fractions and matrices placed on the rules without
+  collisions, and room between rows of fractions in matrices;
+- the phone-photo finish;
+- Windows fixes (UTF-8 throughout).
 
-**Clean mode** (`--clean`): plain Markdown/LaTeX. Display math in
-` ```math ... ``` ` fences or `$$...$$`, inline math in `$...$`. Everything
-else is treated as normal prose (paragraph breaks = blank lines, plain
-lines are just text).
+It also relies on [KaTeX](https://katex.org/) for math layout,
+[Google Fonts](https://fonts.google.com/) handwriting faces,
+[Playwright](https://playwright.dev/python/) and Chromium,
+[PyMuPDF](https://pymupdf.readthedocs.io/), [fontTools](https://github.com/fonttools/fonttools),
+[Pillow](https://python-pillow.org/), [NumPy](https://numpy.org/) and the
+[Anthropic Python SDK](https://github.com/anthropics/anthropic-sdk-python).
+Their licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-**Messy-paste mode** (the default, no flag needed): handles the "flattened
-duplicate" garbage that shows up when solutions get copied out of a
-renderer that shows both a math image and its plain-text fallback back to
-back — the ` ```math ``` ` fenced blocks are trusted as real LaTeX and kept
-verbatim; everything else gets cleaned up: glued duplicate text right
-after inline backtick math spans is stripped, standalone debris lines are
-dropped, and a "truncated-copy-then-full-copy" glitch at the start of a
-line is collapsed.
+## License
 
-This cleanup is heuristic, not perfect. Every run prints cleanup notes to
-the terminal, and any line where an artifact might still be lurking gets a
-`WARNING: possible leftover artifact` note pointing at it — skim those
-before you print/submit. The hardest case it can't fully solve: a
-`\boxed{\text{...}}` (or any `\text{}`) that contains real prose sometimes
-leaves a trailing duplicated clause behind, since there's no reliable way
-to tell "duplicated echo" apart from "actually new sentence" once it's
-made of real words instead of symbol soup. If you run into that a lot,
-switch to clean mode and paste well-formed Markdown instead — much more
-reliable.
-
-## How it works / what to know about the output
-
-- Body text renders in a handwriting font (Kalam by default) with small
-  random per-word rotation, vertical offset, and ink-opacity variation, so
-  it doesn't look like a uniform digital font.
-- Math renders through KaTeX (real typesetting: fractions, matrices,
-  augmented-matrix row reduction, `\boxed{}`, etc.) with a light SVG
-  displacement filter for a hand-drawn wobble, rather than trying to force
-  matrices into a shaky handwriting font (which doesn't typeset well and
-  looks worse than clean math would).
-- Pages are Letter-sized ruled paper with a left margin line. The rules are
-  drawn as evenly spaced lines on every page (not a repeating background, which
-  PDF viewers can show unevenly), and every line of writing sits on a rule.
-- `--photo` (on by default in the app) makes each page look like a phone
-  photo of the paper: darker and warmer than paper white, unevenly lit with a
-  shadow into the binding, a slight bend and tilt, paper grain, uneven ink,
-  camera softness, noise and JPEG compression. The pages become images, so
-  the text is no longer selectable. The same `--seed` gives the same photos.
-- `--seed` controls the jitter's randomness — same input + same seed always
-  produces the identical PDF; change the seed for a different "pass."
-
-## Files
-
-- `handwrite.py` — the CLI / renderer (Python + Playwright + KaTeX)
-- `clean.py` — the messy-paste cleanup + block parser (also has a
-  `python3 clean.py` self-test against `example_input.txt`)
-- `fonts/` — the handwriting fonts (Google Fonts, OFL licensed)
-- `assets/katex/` — local KaTeX (no network needed at render time)
-- `example_input.txt` — the sample you can test against
-
-## Using your own handwriting instead of a stock font
-
-See `custom_font/README.md` — write out a template in GoodNotes (or on
-paper), and it gets traced into a real `.ttf` you can pass to `handwrite.py`
-via `--custom-font path/to/YourFont.ttf` instead of `--font`.
-
-## Requirements
-
-Install dependencies with `python -m pip install -r requirements.txt` and the
-browser with `python -m playwright install chromium`. Custom PDF paper backgrounds
-also require Poppler's `pdfinfo` and `pdftoppm` on your PATH. Optional font-building
-dependencies are listed in `custom_font/requirements-portable.txt`.
-
-### Natural page layout
-
-```bash
-python3 handwrite.py hw_solutions.txt output/natural_handwriting.pdf --clean \
-  --custom-font custom_font/output/BigyanHand-A.ttf \
-  --custom-font-b custom_font/output/BigyanHand-B.ttf \
-  --font-size 30 --line-height 44 --hand-math --analyze
-```
-
-The renderer measures fonts and equations locally in Chromium. It limits prose to
-11 words per line (often fewer with long words or inline math), adds small line
-and word variations, leaves 1–2 blank rules at the top of each page, and avoids
-starting a problem in the last four writable lines. Problems follow one another
-down the page with one blank rule between them, and continue onto the next page
-at prose-line or display-equation boundaries. Math is drawn the same size as the
-writing (`--math-scale` makes it larger or smaller). A displayed formula takes
-whole ruled lines and is written as on paper: its baseline on a rule, or its
-middle on a rule when that is more compact (a fraction bar on the rule, a
-two-row matrix with a row either side), and it never runs into the writing
-above or below. Matrix rows of fractions get a little extra space so the
-digits do not touch. Use explicit labels such as
-`1.4 #14`, `Problem 1`, `Q1.`, or `1.` to identify problems.
-
-`--analyze` prints measured line density, equation breaks, page assignments and
-warnings, and saves an adjacent `.layout.json`. This is a deterministic geometry
-checker, not an LLM or a mathematical proofreader. The same `--seed` reproduces
-the layout. `--no-jitter` disables writing jitter while retaining page margins.
-Long chains split only at top-level relations, preserving nested LaTeX. An
-indivisible expression that still exceeds the column is reported, never shrunk
-into tiny text. Edit that expression before printing if a warning remains.
-
-Add `--custom-font-c PATH --custom-font-d PATH` when the extra fonts are ready.
-To retain square typeset brackets until you rewrite yours, use `--no-hand-delims`.
-See `custom_font/README.md` for the new sample workflow.
-
-Checks: `python3 -m unittest discover -s tests -v` and
-`python3 tests/browser_layout.py` (requires a local Chromium/Chrome installation).
-
-### Consistent pen weight and complete glyph selection
-
-Mathematical square brackets now use centerlines extracted from your actual samples.
-Only the middle stem extends as a matrix grows; stroke thickness stays calibrated
-against the active handwriting fonts. `--bracket-stroke-scale 0.8` makes this pen
-weight 20% thinner; the default `1.0` matches the measured reference weight.
-`--no-hand-delims` still retains typeset delimiters.
-
-With `--hand-math`, plain and vector letters use fonts that actually contain the
-character. Vector arrows come from your arrow samples, and their position follows
-the handwritten base. Visual aliases such as micro-sign `µ` and pasted mathematical
-italic letters are recognized without changing the original LaTeX or semantic
-MathML. Distinct mathematical alphabets such as blackboard bold retain their meaning.
-
-`--analyze` includes a `handwriting` section with `fallbacks`, `structural`, `aliases`,
-font-use counts, bracket pen widths, and vector sample choices. Missing characters
-are retained and reported with their Unicode values and context. The supplied fonts
-currently lack `#` and the em dash `—`; these remain explicit fallbacks. Structural
-items that still require typeset geometry, such as non-vector accents, are identified
-separately. Browser tests check actual selected fonts through Chromium, not just CSS.
-
-The calibrated sample files are `custom_font/output/BigyanHand-*.handwriting.json`.
-Keep these beside the TTFs when moving your fonts. They are embedded into saved HTML.
-Regenerate a profile after changing letters or bracket/arrow samples, for example:
-
-```bash
-python3 custom_font/stroke_profiles.py --font custom_font/output/BigyanHand-A.ttf \
-  --brackets custom_font/brackets_A --arrow custom_font/glyphs_math
-```
-
-Use brackets B for B/D and `glyphs_math2` for C/D. The profile generator requires
-Pillow, NumPy, and fontTools; SciPy is optional. New checks:
-`python3 tests/browser_handwriting.py` and `python3 tests/render_handwriting_comparison.py`.
-
-### Using several handwritings
-
-A *hand* is a directory of your own traced handwriting. Put one under
-`~/.handwriting/hands/`, and the app offers it alongside the bundled styles:
-
-```
-~/.handwriting/hands/my-hand/
-    hand.json     {"display": "My handwriting", "font_size": 30, "line_height": 44}
-    A.ttf  B.ttf  C.ttf  D.ttf
-```
-
-Only `A` is required; B, C and D are alternate versions of the same hand, used
-so repeated letters are not identical stamps. `hand.json` is optional — without
-it the directory name is the display name. Variants may be named `A.ttf` or
-`<Anything>-A.ttf`, and a single unsuffixed font counts as A, so fonts built by
-`custom_font/` work unchanged. Set `HANDWRITING_HANDS` to read hands from
-another directory as well. Personal hands are offered before the bundled ones,
-so one of yours is selected by default.
+[MIT](LICENSE). You may use, modify and redistribute this project; keep the
+copyright and license notice with copies. Bundled fonts and KaTeX keep their own
+licenses ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
